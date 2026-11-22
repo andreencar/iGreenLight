@@ -142,7 +142,7 @@ static float3 srgb_to_linear(float3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)), step(0.04045, c));
 }
 
-// Draw the (upscaled) frame into the drawable with letterbox / zoom / stretch.
+// Draw the (upscaled) frame into the drawable with letterbox / zoom / stretch, or the Spatial Fill warp.
 // The frame comes in with 10 bits a channel; the SDR drawable has 8, and this is the one place it is rounded.
 // Optional steps, in order: contrast-adaptive sharpening, debanding (smooths 8-bit steps in flat gradients
 // and dithers the result), then SDR→EDR expansion (highlights above the knee are stretched into the display's
@@ -151,12 +151,29 @@ static float3 srgb_to_linear(float3 c) {
 // value replaces the sharpened one (a sharpened band edge would be a more visible band, and could push the
 // pixel over the threshold). The grain is added last, so it is never sharpened. All of it happens on the
 // gamma-encoded picture, before the EDR path converts to linear.
-fragment float4 present_fragment(VOut in [[stage_in]],
-                                 texture2d<float> tex [[texture(0)]],
-                                 texture2d<float> ambientTex [[texture(1)]],
-                                 constant PresentParams &p [[buffer(0)]]) {
+//
+// Spatial Fill (experimental, `SpatialFill.swift`): `present_spatial_fill_fragment` is the same pass with the
+// picture filling the whole drawable and its horizontal position taken from a lookup table: the screen's x
+// (0…1, after the `uv` mapping) is looked up in `warp.nodes`, linearly between nodes, the same way
+// `SpatialFillLUT.sourceX` does it. A separate entry point rather than a function constant, so the plain pass
+// can still be made with `makeFunction(name:)`.
+struct SpatialFillWarp {
+    float4 info;       // x: node count (2…257)
+    float nodes[257];  // output x → picture x, never decreasing
+};
+
+static float spatial_fill_x(constant SpatialFillWarp &w, float u) {
+    float n = w.info.x - 1.0;
+    float t = saturate(u) * n;
+    int i = min(int(t), int(n) - 1);
+    return mix(w.nodes[i], w.nodes[i + 1], t - float(i));
+}
+
+static float4 present(VOut in, texture2d<float> tex, texture2d<float> ambientTex, constant PresentParams &p,
+                      constant SpatialFillWarp *warp) {
     constexpr sampler s(filter::linear, address::clamp_to_zero);
     float2 uv = in.uv * p.uv.xy + p.uv.zw;
+    if (warp) uv.x = spatial_fill_x(*warp, uv.x);
     bool bar = any(uv < 0.0) || any(uv > 1.0);
     if (bar && p.ambient.x < 0.5) return float4(0, 0, 0, 1);
     float3 c;
@@ -221,4 +238,19 @@ fragment float4 present_fragment(VOut in [[stage_in]],
         return float4(lin, 1.0);
     }
     return float4(c, 1.0);
+}
+
+fragment float4 present_fragment(VOut in [[stage_in]],
+                                 texture2d<float> tex [[texture(0)]],
+                                 texture2d<float> ambientTex [[texture(1)]],
+                                 constant PresentParams &p [[buffer(0)]]) {
+    return present(in, tex, ambientTex, p, nullptr);
+}
+
+fragment float4 present_spatial_fill_fragment(VOut in [[stage_in]],
+                                              texture2d<float> tex [[texture(0)]],
+                                              texture2d<float> ambientTex [[texture(1)]],
+                                              constant PresentParams &p [[buffer(0)]],
+                                              constant SpatialFillWarp &warp [[buffer(1)]]) {
+    return present(in, tex, ambientTex, p, &warp);
 }

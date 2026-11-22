@@ -130,6 +130,7 @@ struct StreamView: View {
             .onChange(of: settings.deband) { session.applySettings() }
             .onChange(of: settings.sharpness) { session.applySettings() }
             .onChange(of: settings.ambientBars) { session.applySettings() }
+            .onChange(of: settings.spatialFill) { session.applySettings() }
             .onChange(of: settings.edrExpansion) { session.applySettings() }
             .onChange(of: settings.framePacing) { session.applySettings() }
             .onChange(of: settings.drawOnArrival) { session.applySettings() }
@@ -255,7 +256,8 @@ struct StreamView: View {
     /// `size` is the whole screen. Returns the x of the column's centre.
     private func sideColumnCentre(in size: CGSize, trailingInset: CGFloat, width: CGFloat) -> CGFloat {
         let aspect = session.decodedSize.map { CGFloat($0.0) / CGFloat(max($0.1, 1)) } ?? 16.0 / 9
-        let picture = settings.scaling == .fit ? min(size.width, size.height * aspect) : size.width
+        // Spatial Fill covers the whole width of a screen wider than the picture.
+        let picture = settings.scaling == .fit && settings.spatialFill == .off ? min(size.width, size.height * aspect) : size.width
         let bar = (size.width - picture) / 2
         // No bar to speak of (the picture fills the width): inside the safe area, over the picture's edge.
         guard bar >= 24 else { return size.width - trailingInset - 6 - width / 2 }
@@ -442,6 +444,21 @@ struct StreamMenu: View {
     @EnvironmentObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     private var passive: Bool { settings.controllerOnConsole && session.sendsNoInput }
+    @State private var captureLabel = "Capture test frame"
+
+    /// Saves the next decoded frame for the Spatial Fill harness; the row says where it went.
+    private func captureTestFrame() {
+        guard let renderer = session.renderer else { return }
+        captureLabel = "Capturing…"
+        renderer.captureTestFrame(into: AppSettings.spatialFillFramesURL) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let url): captureLabel = "Saved \(url.lastPathComponent)"
+                case .failure: captureLabel = "Capture failed (see the log)"
+                }
+            }
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -467,6 +484,10 @@ struct StreamMenu: View {
                         XboxToggleRow(id: "menu-deband", title: "Debanding", isOn: $settings.deband)
                         XboxChoiceRow(id: "menu-sharpness", title: "Sharpening", options: Array(0...10), label: { $0 == 0 ? "Off" : "\($0)" }, selection: $settings.sharpness)
                         XboxToggleRow(id: "menu-ambient", title: "Ambient bars", isOn: $settings.ambientBars)
+                        XboxChoiceRow(id: "menu-spatialfill", title: "Spatial Fill (experimental)", options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
+                        if settings.spatialFillCapture {
+                            XboxRow(id: "menu-capture", title: captureLabel, action: captureTestFrame) { Image(systemName: "camera").foregroundStyle(Xbox.secondaryText) }
+                        }
                         XboxChoiceRow(id: "menu-edr", title: "HDR highlight expansion", options: EDRExpansion.allCases, label: \.label, selection: $settings.edrExpansion)
                         XboxToggleRow(id: "menu-pacing", title: "Smooth frame pacing", isOn: $settings.framePacing)
                         XboxToggleRow(id: "menu-stats", title: "Stats overlay", isOn: $showStats)

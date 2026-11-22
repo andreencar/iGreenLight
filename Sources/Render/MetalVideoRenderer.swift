@@ -47,6 +47,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var i420Pipeline: MTLRenderPipelineState!
     private var presentPipeline: MTLRenderPipelineState!
     private var presentPipelineEDR: MTLRenderPipelineState!
+    /// `present_spatial_fill_fragment`: the present pass with the Spatial Fill lookup.
+    private var spatialFillPipeline: MTLRenderPipelineState!
+    private var spatialFillPipelineEDR: MTLRenderPipelineState!
     private var downsamplePipeline: MTLRenderPipelineState!
     private var ambientPipeline: MTLRenderPipelineState!
 
@@ -60,6 +63,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// Everything that can be set from outside, read as one snapshot per pass.
     private struct Config: Equatable {
         var scaling: ScalingMode = .fit
+        var spatialFill: SpatialFillMode = .off
         var upscaler: Upscaler = .metalFX
         var maxUpscaler: Upscaler = .videoToolbox
         var deband = true
@@ -115,12 +119,15 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var status = "-"
     private var rendered = 0
     private var presentedCallback: ((UInt32, CFTimeInterval, CFTimeInterval) -> Void)?
+    private var captureRequest: CaptureRequest?
 
     private func read<T>(_ key: KeyPath<Config, T>) -> T { lock.lock(); defer { lock.unlock() }; return config[keyPath: key] }
     private func write<T>(_ key: WritableKeyPath<Config, T>, _ value: T) { lock.lock(); config[keyPath: key] = value; lock.unlock() }
 
     // MARK: Settings (any thread; a change redraws the last frame at the next display tick)
     var scaling: ScalingMode { get { read(\.scaling) } set { write(\.scaling, newValue) } }
+    /// Experimental: when the drawable is wider than the picture, fill it with the warp instead of `scaling`.
+    var spatialFill: SpatialFillMode { get { read(\.spatialFill) } set { write(\.spatialFill, newValue) } }
     var upscaler: Upscaler { get { read(\.upscaler) } set { write(\.upscaler, newValue) } }
     /// A ceiling on the upscaler (off < metalFX < videoToolbox): what runs is the lower of `upscaler` and this.
     var maxUpscaler: Upscaler { get { read(\.maxUpscaler) } set { write(\.maxUpscaler, newValue) } }
@@ -264,6 +271,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         i420Pipeline = try pipeline("i420_fragment", Self.intermediateFormat)
         presentPipeline = try pipeline("present_fragment", .bgra8Unorm)
         presentPipelineEDR = try pipeline("present_fragment", .rgba16Float)
+        spatialFillPipeline = try pipeline("present_spatial_fill_fragment", .bgra8Unorm)
+        spatialFillPipelineEDR = try pipeline("present_spatial_fill_fragment", .rgba16Float)
         // The quarter-size source of the bars stays 8-bit: it is only ever read through two blurs.
         downsamplePipeline = try pipeline("downsample_fragment", .bgra8Unorm)
         ambientPipeline = try pipeline("ambient_fragment", .rgba16Float, blend: true)
@@ -504,10 +513,19 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let sw = Double(frame.map { Int($0.width) } ?? rgbTexture?.width ?? 1)
         let sh = Double(frame.map { Int($0.height) } ?? rgbTexture?.height ?? 1)
         var cw = dw, ch = dh
-        switch config.scaling {
-        case .stretch: break
-        case .fit: let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s
-        case .zoom: let s = max(dw / sw, dh / sh); cw = sw * s; ch = sh * s
+        // Spatial Fill only does anything on a drawable wider than the picture; otherwise the Scaling setting holds.
+        let expansion = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let warp: PanoramicWarp? = config.spatialFill == .panoramic && expansion > 1.001 ? PanoramicWarp(expansion: expansion) : nil
+        if warp != nil {
+            // Upscale to the picture's undistorted size at the drawable's height: the warp then reads it at
+            // about one texel per pixel in the middle and magnifies it towards the sides.
+            ch = dh; cw = sw * dh / sh
+        } else {
+            switch config.scaling {
+            case .stretch: break
+            case .fit: let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s
+            case .zoom: let s = max(dw / sw, dh / sh); cw = sw * s; ch = sh * s
+            }
         }
         let outW = Int(cw.rounded()), outH = Int(ch.rounded())
 
@@ -515,6 +533,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         var vtActive = false
         if let f = frame {
             vtActive = convert(f, cmd, targetWidth: outW, targetHeight: outH, upscaler: upscaler, chromaUpsampling: config.chromaUpsampling)
+            if let request = takeCaptureRequest(), let rgb = rgbTexture { capture(rgb, cmd, request, upscaled: vtActive) }
         }
         guard let rgb = rgbTexture, let drawable = nextDrawable() else {
             // No drawable to show it on, but the picture is converted: keep it, a redraw may want it.
@@ -523,7 +542,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         }
 
         // Ambient bars: only when Fit leaves at least a pixel of bar. Updated per decoded frame (and once when just enabled).
-        let wantAmbient = config.ambient && config.scaling == .fit && (dw - cw >= 1 || dh - ch >= 1)
+        let wantAmbient = warp == nil && config.ambient && config.scaling == .fit && (dw - cw >= 1 || dh - ch >= 1)
         if !wantAmbient { ambientPrimed = false }
         else if frame != nil || !ambientPrimed { updateAmbient(from: rgb, cmd, at: tickTime) }
         let ambientSource = wantAmbient && ambientPrimed ? ambientTexture : nil
@@ -544,6 +563,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             if lobe > 0 { parts.append("sharpen \(config.sharpness)" + (config.sharpenScale < 1 ? String(format: " ×%.2f", max(config.sharpenScale, 0)) : "")) }
             if config.deband { parts.append("deband" + (config.debandBoost > 1 ? String(format: " ×%.2f", min(config.debandBoost, 2)) : "")) }
             if wantAmbient { parts.append("ambient bars") }
+            if let warp { parts.append(String(format: "spatial fill ×%.2f (centre ×%.2f, edge ×%.2f)", warp.expansion, warp.centreStretch, warp.edgeStretch)) }
             if edrDrawable && config.edr != .off { parts.append(String(format: "EDR ×%.1f (headroom %.1f)", peak, headroom)) }
             label = parts.joined(separator: ", ")
             frameSeed = Float((frameCount &* 37) % 1024)
@@ -552,8 +572,11 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         // Map drawable uv -> content uv.
         // Deband radius is 16 pixels of the decoded frame, whatever the upscale; grain is ±0.5 of an 8-bit step,
         // enough to dither the smoothed gradient (and the 10-bit picture under it) back into the 8-bit drawable.
+        // With the warp the picture covers the drawable and the lookup does the horizontal mapping.
+        let uvMap: SIMD4<Float> = warp != nil ? SIMD4(1, 1, 0, 0)
+            : SIMD4(Float(dw / cw), Float(dh / ch), Float(-(dw - cw) / 2 / cw), Float(-(dh - ch) * (ch < dh ? config.pictureAnchorY : 0.5) / ch))
         var params = PresentParams(
-            uv: SIMD4(Float(dw / cw), Float(dh / ch), Float(-(dw - cw) / 2 / cw), Float(-(dh - ch) * (ch < dh ? config.pictureAnchorY : 0.5) / ch)),
+            uv: uvMap,
             deband: SIMD4(16 / Float(rgb.width), 16 / Float(rgb.height), threshold, 1.0 / 255),
             edr: SIMD4(peak, 0.5, frameSeed, edrDrawable ? 1 : 0),
             // 75 % of the picture's brightness at its edge, down to 1/e of that 0.3 picture heights away.
@@ -566,7 +589,13 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         rpd.colorAttachments[0].storeAction = .store
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return false }
-        enc.setRenderPipelineState(edrDrawable ? presentPipelineEDR : presentPipeline)
+        if let warp {
+            enc.setRenderPipelineState(edrDrawable ? spatialFillPipelineEDR : spatialFillPipeline)
+            var table = SpatialFillWarpBuffer(lut: warp.lut)
+            enc.setFragmentBytes(&table.bytes, length: table.bytes.count, index: 1)
+        } else {
+            enc.setRenderPipelineState(edrDrawable ? presentPipelineEDR : presentPipeline)
+        }
         enc.setFragmentTexture(source, index: 0)
         enc.setFragmentTexture(ambientSource ?? source, index: 1)
         enc.setFragmentBytes(&params, length: MemoryLayout<PresentParams>.stride, index: 0)
@@ -603,6 +632,80 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         #else
         drawable.addPresentedHandler { body($0.presentedTime) }
         #endif
+    }
+
+    // MARK: Spatial Fill
+
+    /// The bytes of `SpatialFillWarp` in Shaders.metal: a float4 (x: node count), the 257 nodes, padded to the
+    /// struct's 16-byte alignment.
+    struct SpatialFillWarpBuffer {
+        var bytes: [UInt8]
+        init(lut: SpatialFillLUT) {
+            var floats = [Float](repeating: 0, count: 4 + SpatialFillLUT.nodeCount)
+            floats[0] = Float(lut.nodes.count)
+            for (i, v) in lut.nodes.prefix(SpatialFillLUT.nodeCount).enumerated() { floats[4 + i] = v }
+            let size = (floats.count * 4 + 15) / 16 * 16
+            bytes = [UInt8](repeating: 0, count: size)
+            floats.withUnsafeBytes { raw in bytes.withUnsafeMutableBytes { $0.copyMemory(from: raw) } }
+        }
+    }
+
+    private struct CaptureRequest {
+        let directory: URL
+        let completion: (Result<URL, Error>) -> Void
+    }
+
+    /// Saves the next decoded frame, converted to RGB at the size it is decoded (before MetalFX; after the
+    /// VideoToolbox ML scaler when that ran), as a PNG in `directory`: test material for the Spatial Fill
+    /// harness. `completion` runs on a background queue with the file's URL.
+    func captureTestFrame(into directory: URL, completion: @escaping (Result<URL, Error>) -> Void) {
+        lock.lock(); captureRequest = CaptureRequest(directory: directory, completion: completion); lock.unlock()
+    }
+
+    private func takeCaptureRequest() -> CaptureRequest? {
+        lock.lock(); defer { lock.unlock() }
+        let r = captureRequest
+        captureRequest = nil
+        return r
+    }
+
+    private func capture(_ rgb: MTLTexture, _ cmd: MTLCommandBuffer, _ request: CaptureRequest, upscaled: Bool) {
+        let w = rgb.width, h = rgb.height
+        guard let buffer = device.makeBuffer(length: w * h * 4, options: .storageModeShared),
+              let blit = cmd.makeBlitCommandEncoder() else {
+            request.completion(.failure(CocoaError(.fileWriteUnknown)))
+            return
+        }
+        blit.copy(from: rgb, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: w, height: h, depth: 1), to: buffer, destinationOffset: 0,
+                  destinationBytesPerRow: w * 4, destinationBytesPerImage: w * h * 4)
+        blit.endEncoding()
+        cmd.addCompletedHandler { _ in
+            DispatchQueue.global(qos: .utility).async {
+                // rgb10a2Unorm: red in bits 0–9, green 10–19, blue 20–29.
+                let words = buffer.contents().bindMemory(to: UInt32.self, capacity: w * h)
+                var image = RGBAImage(width: w, height: h)
+                image.pixels.withUnsafeMutableBufferPointer { px in
+                    for i in 0..<(w * h) {
+                        let v = words[i]
+                        px[i * 4] = UInt8((Double(v & 0x3ff) * 255 / 1023).rounded())
+                        px[i * 4 + 1] = UInt8((Double(v >> 10 & 0x3ff) * 255 / 1023).rounded())
+                        px[i * 4 + 2] = UInt8((Double(v >> 20 & 0x3ff) * 255 / 1023).rounded())
+                        px[i * 4 + 3] = 255
+                    }
+                }
+                let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                let url = request.directory.appendingPathComponent("frame-\(stamp)-\(w)x\(h)\(upscaled ? "-vtml" : "").png")
+                do {
+                    try FileManager.default.createDirectory(at: request.directory, withIntermediateDirectories: true)
+                    try image.writePNG(to: url)
+                    log("SpatialFill", "captured test frame \(url.lastPathComponent)")
+                    request.completion(.success(url))
+                } catch {
+                    request.completion(.failure(error))
+                }
+            }
+        }
     }
 
     /// Mirrors `PresentParams` in Shaders.metal.

@@ -181,6 +181,15 @@ final class AppSettings: ObservableObject {
     @AppStorage("lowLatencyPlayout") var lowLatencyPlayout = false
     @AppStorage("fastAudioCatchUp") var fastAudioCatchUp = false
     @AppStorage("frameTimingFeedback") var frameTimingFeedback = false
+    // Spatial Fill (`SpatialFill.swift`): fill a screen wider than the picture with a warp instead of bars.
+    @AppStorage("spatialFill") var spatialFill: SpatialFillMode = .off
+    /// Adds "Capture test frame" to the stream menu, for the Spatial Fill comparison harness.
+    @AppStorage("spatialFillCapture") var spatialFillCapture = false
+
+    /// Where captured test frames go: `Spatial Fill/Frames` in the data directory.
+    static var spatialFillFramesURL: URL {
+        Platform.dataDirectory.appendingPathComponent("Spatial Fill", isDirectory: true).appendingPathComponent("Frames", isDirectory: true)
+    }
 
     var osName: String { clientProfile == .auto ? quality.osName : clientProfile.rawValue }
 
@@ -192,7 +201,7 @@ final class AppSettings: ObservableObject {
          "request1610": request1610, "reportedDisplaySize": reportedDisplaySize.rawValue, "upscaler": upscaler.rawValue, "deband": deband, "sharpness": sharpness, "ambientBars": ambientBars, "edrExpansion": edrExpansion.rawValue, "holdResolution": holdResolution, "framePacing": framePacing,
          "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
-         "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback,
+         "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue,
          "consoleAddressCandidate": consoleAddressCandidate]
     }
 

@@ -170,6 +170,20 @@ struct SettingsView: View {
                                   isOn: $settings.frameTimingFeedback)
                 }
 
+                XboxSection(title: "Experimental: Spatial Fill") {
+                    XboxChoiceRow(id: "set-spatialfill", title: "Spatial Fill",
+                                  detail: "On a screen wider than the picture (21:9, 32:9, a wide window), fills the whole width instead of showing bars: the middle keeps close to its true shape and the sides are stretched more. Panoramic is a fixed curve that ignores what is on screen; a content-aware version that keeps the HUD intact is in progress. Takes the place of the Scaling setting while it applies.",
+                                  options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
+                    XboxToggleRow(id: "set-spatialfillcapture", title: "Test-frame capture in the stream menu",
+                                  detail: "Adds \"Capture test frame\" to the stream menu. It saves the next decoded frame as a PNG, the material the Spatial Fill comparison harness (scripts/spatial-fill) renders at 21:9 and 32:9.",
+                                  isOn: $settings.spatialFillCapture)
+                    XboxRow(id: "set-spatialfillfolder", title: "Show test frames folder", action: {
+                        let url = AppSettings.spatialFillFramesURL
+                        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                        Platform.reveal(url)
+                    }) { Image(systemName: "folder").foregroundStyle(Xbox.secondaryText) }
+                }
+
                 XboxSection(title: "Network") {
                     XboxToggleRow(id: "set-consoleice", title: "Add console's own address as ICE candidate", isOn: $settings.consoleAddressCandidate)
                     regionRow("set-region-home", "Remote Play region", token: auth.xhome, selection: $settings.xhomeRegionOverride)
