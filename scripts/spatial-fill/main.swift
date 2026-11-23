@@ -1,9 +1,8 @@
-// Spatial Fill comparison harness (milestone 0).
+// Spatial Fill harness.
 //
-// Renders each test frame at 21:9 (2560×1080) and 32:9 (5120×1440) with the four layouts the app can draw:
-// Fit, Zoom, Stretch and the Panoramic warp, using the CPU reference in Sources/Render/SpatialFill.swift
-// (the same mapping as the present shader), and writes the pictures, a contact sheet per frame and ratio,
-// and a Markdown report with the numbers that say how each layout treats the picture.
+// Renders test material through the CPU reference of the app's Spatial Fill (Sources/Render/SpatialFill*.swift,
+// the same mapping as the present shader) and writes pictures, contact sheets and a Markdown report with the
+// numbers each milestone is judged by. One section per milestone; `--only` picks some.
 //
 // Build and run with scripts/spatial-fill/run.sh; see docs/SPATIAL_FILL.md.
 
@@ -18,21 +17,28 @@ let screens = [Screen(name: "21x9", width: 2560, height: 1080), Screen(name: "32
 var framesDir: URL?
 var outDir = URL(fileURLWithPath: "build/spatial-fill", isDirectory: true)
 var includeSynthetic = true
-var fullSize = true
+var fullSize = false
+var only: Set<String>?
+var videoFiles: [URL] = []
 var args = CommandLine.arguments.dropFirst()
+func path(_ v: String) -> URL { URL(fileURLWithPath: (v as NSString).expandingTildeInPath) }
 while let a = args.popFirst() {
     switch a {
-    case "--frames": if let v = args.popFirst() { framesDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true) }
-    case "--out": if let v = args.popFirst() { outDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true) }
+    case "--frames": if let v = args.popFirst() { framesDir = path(v) }
+    case "--out": if let v = args.popFirst() { outDir = path(v) }
+    case "--video": if let v = args.popFirst() { videoFiles.append(path(v)) }
+    case "--only": if let v = args.popFirst() { only = Set(v.split(separator: ",").map(String.init)) }
     case "--no-synthetic": includeSynthetic = false
-    case "--sheets-only": fullSize = false
+    case "--full-size": fullSize = true
     case "-h", "--help":
         print("""
-        usage: run.sh [--frames DIR] [--out DIR] [--no-synthetic] [--sheets-only]
+        usage: run.sh [--only m0,m1,...] [--frames DIR] [--video FILE]... [--out DIR] [--no-synthetic] [--full-size]
+          --only LIST     sections to run: m0 m1 m2 m3 m4 m5 m6 m7 (default: all)
           --frames DIR    PNG/JPEG test frames (default: the app's Spatial Fill/Frames folder, if it exists)
+          --video FILE    a video file of your own to run through the live pipeline (section m6); repeatable
           --out DIR       where to write (default: build/spatial-fill)
-          --no-synthetic  skip the generated test card
-          --sheets-only   write only the contact sheets, not every full-size picture
+          --no-synthetic  skip the generated test card in m0
+          --full-size     also write every full-size picture, not only the contact sheets
         """)
         exit(0)
     default:
@@ -46,44 +52,7 @@ if framesDir == nil {
         .appendingPathComponent("Library/Containers/app.igreenlight.iGreenLight/Data/Library/Application Support/iGreenLight/Spatial Fill/Frames", isDirectory: true)
     if FileManager.default.fileExists(atPath: container.path) { framesDir = container }
 }
-
-// MARK: Synthetic test card
-
-/// 1920×1080: a grid of circles (any stretch shows as ellipses), a centre cross, a face-sized disc in the
-/// middle, and HUD-like panels in the corners and along the bottom, which a good fill should leave alone.
-func testCard() -> RGBAImage {
-    let w = 1920, h = 1080
-    var img = RGBAImage(width: w, height: h)
-    func fill(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int, _ c: SIMD4<Double>) {
-        for y in max(y0, 0)..<min(y1, h) { for x in max(x0, 0)..<min(x1, w) { img.set(x, y, c) } }
-    }
-    for y in 0..<h { for x in 0..<w {
-        // A soft sky-to-ground gradient with a checker, so stretching and smearing are both visible.
-        let t = Double(y) / Double(h)
-        let check = ((x / 60) + (y / 60)) % 2 == 0 ? 1.0 : 0.88
-        img.set(x, y, SIMD4(40 + 90 * (1 - t), 70 + 80 * (1 - t), 120 + 100 * (1 - t), 255) * check)
-    } }
-    // Circles of radius 50 every 160 px: they should stay round where the picture keeps its shape.
-    for cy in stride(from: 100, to: h, by: 160) { for cx in stride(from: 80, to: w, by: 160) {
-        for y in (cy - 52)...(cy + 52) { for x in (cx - 52)...(cx + 52) where x >= 0 && x < w && y >= 0 && y < h {
-            let d = (Double(x - cx) * Double(x - cx) + Double(y - cy) * Double(y - cy)).squareRoot()
-            if abs(d - 50) < 2.5 { img.set(x, y, SIMD4(250, 250, 250, 255)) }
-        } }
-    } }
-    // Centre: a disc and a cross.
-    for y in 390..<690 { for x in 810..<1110 {
-        let d = (Double(x - 960) * Double(x - 960) + Double(y - 540) * Double(y - 540)).squareRoot()
-        if d < 150 { img.set(x, y, SIMD4(230, 170, 120, 255)) }
-    } }
-    fill(956, 340, 964, 740, SIMD4(20, 20, 20, 255)); fill(760, 536, 1160, 544, SIMD4(20, 20, 20, 255))
-    // HUD: minimap top left, ammo bottom right, health bar bottom left, score top right.
-    let hud = SIMD4<Double>(15, 15, 15, 255), hudText = SIMD4<Double>(240, 240, 90, 255)
-    fill(40, 40, 300, 300, hud); for r in stride(from: 60, to: 280, by: 22) { fill(60, r, 280, r + 4, SIMD4(90, 200, 90, 255)) }
-    fill(1640, 940, 1880, 1040, hud); for c in stride(from: 1660, to: 1860, by: 30) { fill(c, 960, c + 18, 1020, hudText) }
-    fill(40, 990, 520, 1030, hud); fill(48, 998, 420, 1022, SIMD4(220, 50, 50, 255))
-    fill(1600, 40, 1880, 100, hud); for c in stride(from: 1615, to: 1870, by: 28) { fill(c, 52, c + 16, 88, hudText) }
-    return img
-}
+func wants(_ section: String) -> Bool { only?.contains(section) ?? true }
 
 // MARK: Helpers
 
@@ -119,11 +88,16 @@ func stack(_ images: [RGBAImage], gap: Int = 8) -> RGBAImage {
     return out
 }
 
-func loadFrames() -> [(String, RGBAImage)] {
-    var frames: [(String, RGBAImage)] = []
-    if includeSynthetic { frames.append(("testcard", testCard())) }
-    guard let dir = framesDir else { return frames }
+func sheetScale(_ s: Screen) -> Int { s.width > 2560 ? 4 : 2 }
+
+func f2(_ v: Double) -> String { String(format: "%.2f", v) }
+func f3(_ v: Double) -> String { String(format: "%.3f", v) }
+func pct(_ v: Double) -> String { String(format: "%.0f %%", v * 100) }
+
+func loadCaptures() -> [(String, RGBAImage)] {
+    guard let dir = framesDir else { return [] }
     let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    var frames: [(String, RGBAImage)] = []
     for url in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
     where ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()) {
         if let img = RGBAImage(png: url) { frames.append((url.deletingPathExtension().lastPathComponent, img)) }
@@ -132,58 +106,51 @@ func loadFrames() -> [(String, RGBAImage)] {
     return frames
 }
 
+/// Collects the report and the pass/fail lines of every milestone's "done when" criteria.
+final class Report {
+    var text = ""
+    var verdicts: [(String, String, Bool?)] = []   // milestone, criterion, passed (nil: needs a person)
+    /// Results reported as information, not pass/fail: what the criteria can't ask for (see the reason).
+    var notes: [(String, String)] = []
+    func add(_ s: String) { text += s }
+    func check(_ m: String, _ criterion: String, _ ok: Bool?) {
+        verdicts.append((m, criterion, ok))
+        print("  [\(ok.map { $0 ? "PASS" : "FAIL" } ?? "NOT VERIFIED")] \(m): \(criterion)")
+    }
+    func note(_ m: String, _ text: String) {
+        notes.append((m, text))
+        print("  [NOTE] \(m): \(text)")
+    }
+}
+
 // MARK: Run
 
 let started = Date()
 try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-let frames = loadFrames()
-print("frames: \(frames.count) (\(framesDir.map { "from \($0.path)" } ?? "no frames folder") \(includeSynthetic ? "+ test card" : ""))")
-
-var report = """
-# Spatial Fill baselines (milestone 0)
+let report = Report()
+report.add("""
+# Spatial Fill harness report
 
 Generated \(ISO8601DateFormatter().string(from: started)) by `scripts/spatial-fill/run.sh`.
-Layouts: **Fit** (bars), **Zoom** (crop), **Stretch** (uniform), **Panoramic** (fixed warp, `PanoramicWarp`).
-Stretch is horizontal over vertical scale: 1 is the picture's true shape. "Middle" is the stretch at the
-centre of the screen, "centre" the largest over the middle half of its width.
+Stretch is horizontal over vertical scale: 1 is the picture's true shape. "Centre" is the middle half of the screen width.
 
 
-"""
-
-for screen in screens {
-    report += "## \(screen.name) (\(screen.width)×\(screen.height))\n\n"
-    report += "Metrics for a 16:9 source:\n\n"
-    report += "| layout | middle | centre stretch | max stretch | max stretch change per 1 % width | picture shown | screen covered |\n|---|---|---|---|---|---|---|\n"
-    for b in SpatialFillBaseline.allCases {
-        let m = SpatialFillReference.metrics(sourceAspect: 16.0 / 9, screenAspect: Double(screen.width) / Double(screen.height), baseline: b)
-        report += String(format: "| %@ | %.2f | %.2f | %.2f | %.3f | %.0f %% | %.0f %% |\n", b.rawValue, m.middleStretch, m.centreStretch, m.maxStretch,
-                         m.maxStretchSlope, m.visibleFraction * 100, m.screenCoverage * 100)
-    }
-    report += "\nFrames (contact sheets, top to bottom: \(SpatialFillBaseline.allCases.map(\.rawValue).joined(separator: ", "))):\n\n"
-    for (name, img) in frames {
-        let rendered = SpatialFillBaseline.allCases.map { SpatialFillReference.render(img, width: screen.width, height: screen.height, baseline: $0) }
-        if fullSize {
-            for (b, r) in zip(SpatialFillBaseline.allCases, rendered) {
-                try r.writePNG(to: outDir.appendingPathComponent("\(name)-\(screen.name)-\(b.rawValue).png"))
-            }
-        }
-        let sheetName = "\(name)-\(screen.name)-sheet.png"
-        try stack(rendered.map { shrink($0, by: screen.width > 2560 ? 4 : 2) }).writePNG(to: outDir.appendingPathComponent(sheetName))
-        report += "- `\(name)` (\(img.width)×\(img.height)): [\(sheetName)](\(sheetName))\n"
-        print("  \(name) \(screen.name) done")
-    }
-    report += "\n"
+""")
+let sections: [(String, (Report) throws -> Void)] = [
+    ("m0", runBaselines), ("m1", runStills), ("m2", runTemporal), ("m3", runHUD), ("m4", runSeams),
+    ("m6", runVideo), ("m7", runGating),
+]
+for (name, run) in sections where wants(name) {
+    print("section \(name)")
+    try run(report)
 }
-
-report += """
-## Reading the numbers
-
-- Fit keeps the shape but leaves \(String(format: "%.0f", (1 - (16.0 / 9) / (2560.0 / 1080)) * 100)) % of a 2560×1080 screen and 50 % of a 32:9 screen black.
-- Zoom fills the screen by cropping the top and bottom: HUD at the top and bottom edges is lost.
-- Stretch fills it by widening everything uniformly: every circle becomes an ellipse.
-- Panoramic shares the stretch: a little in the middle, more at the sides. It knows nothing about the picture,
-  so HUD at the sides is stretched most; milestones 1 to 3 replace it with a content-aware table.
-
-"""
-try report.write(to: outDir.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
+if !report.verdicts.isEmpty {
+    report.add("## Done-when criteria\n\n| milestone | criterion | result |\n|---|---|---|\n")
+    for (m, c, ok) in report.verdicts {
+        report.add("| \(m) | \(c) | \(ok.map { $0 ? "pass" : "**fail**" } ?? "not verified (needs a person or hardware)") |\n")
+    }
+    for (m, n) in report.notes { report.add("| \(m) | \(n) | note |\n") }
+}
+try report.text.write(to: outDir.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
 print("wrote \(outDir.path)/report.md in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+if report.verdicts.contains(where: { $0.2 == false }) { exit(1) }

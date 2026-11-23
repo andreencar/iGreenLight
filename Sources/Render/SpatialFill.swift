@@ -172,23 +172,34 @@ struct RGBAImage {
 
 /// The layouts the harness compares: the three existing Scaling modes and the Spatial Fill warp.
 enum SpatialFillBaseline: String, CaseIterable {
-    case fit, zoom, stretch, panoramic
+    case fit, zoom, stretch, panoramic, smart
 }
 
 enum SpatialFillReference {
     /// Draws `source` into a `width` × `height` screen the way the present pass would (bilinear, black bars).
-    static func render(_ source: RGBAImage, width: Int, height: Int, baseline: SpatialFillBaseline) -> RGBAImage {
+    /// `lut` replaces the table the warp baselines would compute (`.smart` computes one from the frame alone).
+    static func render(_ source: RGBAImage, width: Int, height: Int, baseline: SpatialFillBaseline,
+                       lut given: SpatialFillLUT? = nil, params: SpatialFillParams = SpatialFillParams()) -> RGBAImage {
         var out = RGBAImage(width: width, height: height)
         let sw = Double(source.width), sh = Double(source.height), dw = Double(width), dh = Double(height)
         let r = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
-        let lut = baseline == .panoramic && r > 1 ? PanoramicWarp(expansion: r).lut : nil
+        var lut: SpatialFillLUT?
+        if r > 1.001 {
+            switch baseline {
+            case .panoramic: lut = given ?? PanoramicWarp(expansion: r).lut
+            case .smart:
+                let (aw, ah) = LumaImage.analysisSize(sourceWidth: source.width, sourceHeight: source.height)
+                lut = given ?? SpatialFillWarpBuilder.lut(for: source.luma(width: aw, height: ah), expansion: r, params: params)
+            default: break
+            }
+        }
         // Content rect in screen pixels, as `MetalVideoRenderer.render` lays it out.
         var cw = dw, ch = dh
         switch baseline {
         case .fit: let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s
         case .zoom: let s = max(dw / sw, dh / sh); cw = sw * s; ch = sh * s
         case .stretch: break
-        case .panoramic: if lut == nil { let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s }
+        case .panoramic, .smart: if lut == nil { let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s }
         }
         let ox = (dw - cw) / 2, oy = (dh - ch) / 2
         for y in 0..<height {
@@ -211,6 +222,8 @@ enum SpatialFillReference {
         var middleStretch: Double
         /// Largest stretch over the middle half of the screen width (1 = true shape).
         var centreStretch: Double
+        /// Smallest stretch over the middle half (below 1: squeezed).
+        var centreMinStretch: Double = 1
         /// Largest stretch anywhere in the picture.
         var maxStretch: Double
         /// Largest change of stretch per 1 % of screen width: how abruptly it bends.
@@ -233,20 +246,28 @@ enum SpatialFillReference {
                            visibleFraction: narrower ? screenAspect / sourceAspect : 1 / r, screenCoverage: 1)
         case .stretch:
             let s = narrower ? sourceAspect / screenAspect : r
-            return Metrics(middleStretch: s, centreStretch: s, maxStretch: s, maxStretchSlope: 0, visibleFraction: 1, screenCoverage: 1)
-        case .panoramic:
+            return Metrics(middleStretch: s, centreStretch: s, centreMinStretch: s, maxStretch: s, maxStretchSlope: 0, visibleFraction: 1, screenCoverage: 1)
+        case .panoramic, .smart:
             guard r > 1 else { return metrics(sourceAspect: sourceAspect, screenAspect: screenAspect, baseline: .fit) }
-            let lut = PanoramicWarp(expansion: r).lut
-            var centre = 0.0, maxS = 0.0, slope = 0.0, last: Double?
-            for i in 0...200 {
-                let u = Double(i) / 200
-                let s = lut.stretch(at: u, expansion: r)
-                if abs(u - 0.5) <= 0.25 { centre = max(centre, s) }
-                maxS = max(maxS, s)
-                if let last { slope = max(slope, abs(s - last) * 2) }   // samples are 0.5 % apart
-                last = s
-            }
-            return Metrics(middleStretch: lut.stretch(at: 0.5, expansion: r), centreStretch: centre, maxStretch: maxS, maxStretchSlope: slope, visibleFraction: 1, screenCoverage: 1)
+            return metrics(lut: PanoramicWarp(expansion: r).lut, expansion: r)
         }
+    }
+
+    /// Metrics of any warp table, from the stretch of each of its intervals (the table is linear between
+    /// nodes, so that is exact); the slope is between neighbouring intervals, per 1 % of the screen width.
+    static func metrics(lut: SpatialFillLUT, expansion r: Double) -> Metrics {
+        let n = lut.nodes.count - 1, du = 1 / Double(n)
+        let stretch = (0..<n).map { i -> Double in
+            let dx = Double(lut.nodes[i + 1] - lut.nodes[i])
+            return dx > 1e-9 ? r * du / dx : .infinity
+        }
+        var centre = 0.0, centreMin = Double.infinity, slope = 0.0
+        for i in 0..<n {
+            let u = (Double(i) + 0.5) * du
+            if abs(u - 0.5) <= 0.25 { centre = max(centre, stretch[i]); centreMin = min(centreMin, stretch[i]) }
+            if i > 0 { slope = max(slope, abs(stretch[i] - stretch[i - 1]) / (du * 100)) }
+        }
+        return Metrics(middleStretch: (stretch[n / 2 - 1] + stretch[n / 2]) / 2, centreStretch: centre, centreMinStretch: centreMin,
+                       maxStretch: stretch.max() ?? r, maxStretchSlope: slope, visibleFraction: 1, screenCoverage: 1)
     }
 }

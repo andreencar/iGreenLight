@@ -27,7 +27,7 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 | # | what | state |
 |---|---|---|
 | M0 | Test-frame capture, comparison harness, baselines (Fit, Zoom, Stretch) and a fixed warp through the full GPU path | **done** |
-| M1 | Column-importance (gradient, motion, centre prior) + 1D scale-and-stretch solve → content-aware table | |
+| M1 | Column busyness (edges, motion) + a content-aware 1D warp with a true-shape middle | **done** (offline) |
 | M2 | Temporal smoothing, scene-cut detection, A/B cross-fade between tables | |
 | M3 | HUD detection (static, high-edge cells near the borders, with hysteresis) and a 2D delta grid that keeps HUD rigid and anchored to the screen edge | |
 | M4 | Optional seam-insertion index map as a second operator, A/B tested | |
@@ -53,6 +53,33 @@ scripts/spatial-fill/run.sh
   Output goes to `build/spatial-fill/` (`report.md`, `*-sheet.png`, full-size PNGs). `--frames DIR` reads frames
   from elsewhere (default: the Mac app's `Spatial Fill/Frames`), `--sheets-only` skips the full-size pictures.
   Use your own captures: process only video you are entitled to.
+
+### M1: content-aware warp
+
+`SpatialFillEngine.swift`. The picture is analysed at 256 px wide: per column, Sobel edge strength and frame
+difference, normalised (`SpatialFillImportance`). The warp is built in screen space (`SpatialFillWarpBuilder`):
+
+- a **true-shape band** in the middle (52 % of the screen in Balanced) at stretch 1;
+- **sides** at a common stretch level, varied by the content: busy columns get up to 15 % less, plain ones up
+  to 18 % more, smoothed over 6 % of the screen;
+- **smoothstep ramps** between them, wide enough for the slope limit (0.14 per 1 % of the width in Balanced),
+  and a Lipschitz envelope that guarantees the limit wherever the content varies the stretch;
+- the level is found by bisection so the whole picture fits exactly. If the content's variation makes that
+  impossible it gets less say, and only then is the middle band narrowed.
+
+Styles: Gentle (30 % band, stretch ≤ 2.4), Balanced (52 %, ≤ 3.2), Strong (60 %, ≤ 3.6).
+
+A general least-squares warp (data term, first- and second-difference smoothness) was tried first. Its
+middle and its smoothness traded off against each other on every setting; the construction above guarantees
+both and is cheaper.
+
+Geometry sets a hard limit at 32:9: keeping the middle half of the screen at true shape would need the whole
+picture there. The band narrows instead (15 % of the screen at 32:9 on the test set), and the sides reach the
+stretch cap.
+
+Harness (`--only m1`): 20 generated stills (subjects in and off the middle, half with HUD) at both screens.
+Results on the current settings: middle half within 2 % of true shape at 21:9, ramps ≤ 0.140 per 1 %, max
+stretch 2.9.
 
 ## Known limits
 
