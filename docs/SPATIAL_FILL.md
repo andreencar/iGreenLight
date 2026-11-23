@@ -30,7 +30,7 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 | M1 | Column busyness (edges, motion) + a content-aware 1D warp with a true-shape middle | **done** (offline) |
 | M2 | Temporal smoothing, scene-cut detection, cross-fade at cuts | **done** (offline) |
 | M3 | HUD detection and protection: HUD keeps its true shape, anchored to the screen edge | **done** (offline) |
-| M4 | Optional seam-insertion index map as a second operator, A/B tested | |
+| M4 | Seam-insertion index map as a second operator, A/B tested | **done: dropped** (measured) |
 | M5 | Solver on the render path in real time (< 2 ms GPU at 32:9) | |
 | M6–M7 | Gating (menus, letterboxed cinematics), per-game presets, polish | |
 
@@ -121,6 +121,18 @@ room for rigid edges at all.
 Harness (`--only m3`): HUD panels scored with SSIM against the panel at its true shape, edge-anchored, on the
 same pixel grid: 0.994–1.000 with protection, 0.22 (21:9) / 0.32 (32:9) without. No boxes on a clip without
 HUD. A HUD over a still shot isn't found.
+
+### M4: seams measured, and dropped
+
+`scripts/spatial-fill/m4.swift` (harness only). Seam insertion with forward energy (Avidan & Shamir 2007;
+Rubinstein, Shamir & Avidan 2008) on the analysis picture, 30 % of the widening, stored as a per-row index map
+that composes with the table. The decision rule was fixed before measuring: adopt the seams if they cut
+edge-weighted distortion by at least 10 % and the mapping moves no more than 0.5 px per frame on average.
+
+Measured at 21:9, Balanced: edge distortion −32 % on the 20 stills, but the mapping moves 4.9 px per frame on a
+pan (1.2 px on a walking subject), row by row, against 0.00 for the tracked table alone. That shimmer is what
+seams recomputed per frame do. Keeping them still across frames needs the graph-cut seams over the video
+volume of Rubinstein et al., far beyond a per-frame budget. **Dropped**; nothing of it is in the app.
 
 ## Known limits
 
