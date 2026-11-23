@@ -145,7 +145,7 @@ struct SpatialFillImportance: Equatable {
 
 enum SpatialFillWarpBuilder {
     /// Samples of the screen width the profile is built on.
-    static let samples = 1024
+    static let samples = 512
 
     /// The table for expansion `r`. `leftRigid` / `rightRigid`: picture widths (0…1) from the left / right edge
     /// that keep their true shape, anchored to the screen edge (HUD protection; 0 = none).
@@ -161,57 +161,69 @@ enum SpatialFillWarpBuilder {
         lut(importance: SpatialFillImportance.columns(luma, previous: previous, params: p), expansion: r, params: p)
     }
 
-    /// Stretch at each screen sample (see the file comment).
+    /// Stretch at each screen sample (see the file comment). First without the content: the middle band and the
+    /// ramps that geometry and the slope limit allow. Then the content varies the sides within those ramps; if
+    /// that can't fit, it gets half the say, then none.
     static func profile(importance imp: SpatialFillImportance, expansion r: Double, params p: SpatialFillParams,
                         leftRigid: Double = 0, rightRigid: Double = 0) -> [Double] {
-        // Keeping the middle true comes first: when the content's say makes that impossible, it gets less say
-        // (half, then none) before the middle band is narrowed.
-        for strength in [p.contentStrength, p.contentStrength / 2, 0] {
-            var q = p
-            q.contentStrength = strength
-            if let s = profile(importance: imp, expansion: r, params: q, leftRigid: leftRigid, rightRigid: rightRigid, narrowing: strength == 0) {
-                return s
+        let m = samples
+        let flat = [Double](repeating: 1, count: m)
+        let leftW = min(max(leftRigid, 0), 0.45) / r, rightW = min(max(rightRigid, 0), 0.45) / r
+        func ramp(_ level: Double) -> Double { max(p.minRamp, 1.5 * (min(level, p.maxStretch) - 1) / (p.maxSlope * 100)) }
+        // Geometry: the widest middle band (up to the setting) whose sides can take the rest.
+        var middle = p.protectedScreen
+        var base = solveLevel(middle: middle, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p)
+        if base == nil {
+            var lo = 0.0, hi = middle
+            middle = 0
+            base = solveLevel(middle: 0, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p)
+            for _ in 0..<16 {
+                let mid = (lo + hi) / 2
+                if let ok = solveLevel(middle: mid, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p) {
+                    lo = mid; middle = mid; base = ok
+                } else { hi = mid }
             }
         }
-        return [Double](repeating: r, count: samples)
-    }
-
-    private static func profile(importance imp: SpatialFillImportance, expansion r: Double, params p: SpatialFillParams,
-                                leftRigid: Double, rightRigid: Double, narrowing: Bool) -> [Double]? {
-        let m = samples
-        let du = 1 / Double(m)
-        // Content modulation per screen sample, looked up at the column a uniform stretch would show there and
-        // smoothed over 6 % of the screen and kept within −15 %…+18 % so it can't make the stretch wiggle.
+        guard let geometric = base else { return [Double](repeating: r, count: m) }   // beyond the stretch cap everywhere
+        // Content: the ramps keep the width geometry gave them.
+        let fixedRamp = ramp(geometric.level)
         let n = imp.content.count
-        var mod = [Double](repeating: 1, count: m)
-        if p.contentStrength > 0, n > 0 {
+        guard p.contentStrength > 0, n > 0 else { return geometric.s }
+        for strength in [p.contentStrength, p.contentStrength / 2] {
+            var mod = [Double](repeating: 1, count: m)
             for k in 0..<m {
                 let c = Double(imp.content[min(Int((Double(k) + 0.5) / Double(m) * Double(n)), n - 1)])
-                mod[k] = pow(1 / max(c, 0.1), p.contentStrength)
+                mod[k] = min(max(pow(1 / max(c, 0.1), strength), 0.85), 1.18)
             }
-            mod = gaussian(mod.map { min(max($0, 0.85), 1.18) }, sigma: 0.06 * Double(m))
+            mod = gaussian(mod, sigma: 0.06 * Double(m))
+            if let ok = solveLevel(middle: middle, ramp: { _ in fixedRamp }, leftW: leftW, rightW: rightW, mod: mod, expansion: r, params: p) {
+                return ok.s
+            }
         }
-        // Rigid edge bands (HUD), in screen width: picture width / r at stretch 1.
-        let leftW = min(max(leftRigid, 0), 0.45) / r, rightW = min(max(rightRigid, 0), 0.45) / r
+        return geometric.s
+    }
 
-        func shape(middle: Double, level: Double) -> (s: [Double], used: Double) {
-            // Rigidness: 1 in the bands, 0 in the free zones, smoothstep ramps outside each band. A smoothstep's
-            // steepest slope is 1.5 × its average, hence the width.
-            let ramp = max(p.minRamp, 1.5 * (min(level, p.maxStretch) - 1) / (p.maxSlope * 100))
-            func rigidness(_ d: Double) -> Double {   // d: distance outside the band (≤ 0 inside)
+    /// The side level at which the picture fits exactly, by bisection; nil if even the highest level leaves
+    /// picture over (the bands and ramps take too much of the screen).
+    private static func solveLevel(middle: Double, ramp: (Double) -> Double, leftW: Double, rightW: Double, mod: [Double],
+                                   expansion r: Double, params p: SpatialFillParams) -> (s: [Double], level: Double)? {
+        let m = mod.count, du = 1 / Double(m)
+        func shape(_ level: Double) -> (s: [Double], used: Double) {
+            let w = ramp(level)
+            func rigidness(_ d: Double) -> Double {   // d: distance outside the band (≤ 0 inside); smoothstep ramp
                 if d <= 0 { return 1 }
-                if d >= ramp { return 0 }
-                let t = 1 - d / ramp
+                if d >= w { return 0 }
+                let t = 1 - d / w
                 return t * t * (3 - 2 * t)
             }
             var rigid = [Double](repeating: 0, count: m), modSum = 0.0, freeSum = 0.0
             for k in 0..<m {
                 let u = (Double(k) + 0.5) * du
-                var w = rigidness(abs(u - 0.5) - middle / 2)
-                if leftW > 0 { w = max(w, rigidness(u - leftW)) }
-                if rightW > 0 { w = max(w, rigidness((1 - u) - rightW)) }
-                rigid[k] = w
-                modSum += mod[k] * (1 - w); freeSum += 1 - w
+                var v = rigidness(abs(u - 0.5) - middle / 2)
+                if leftW > 0 { v = max(v, rigidness(u - leftW)) }
+                if rightW > 0 { v = max(v, rigidness((1 - u) - rightW)) }
+                rigid[k] = v
+                modSum += mod[k] * (1 - v); freeSum += 1 - v
             }
             let modMean = freeSum > 1e-9 ? modSum / freeSum : 1
             var s = [Double](repeating: 1, count: m)
@@ -224,31 +236,16 @@ enum SpatialFillWarpBuilder {
             let step = p.maxSlope * 100 / Double(m)
             for k in 1..<m { s[k] = min(s[k], s[k - 1] + step) }
             for k in stride(from: m - 2, through: 0, by: -1) { s[k] = min(s[k], s[k + 1] + step) }
-            let used = s.reduce(0) { $0 + du * r / $1 }
-            return (s, used)
+            return (s, s.reduce(0) { $0 + du * r / $1 })
         }
-        // The picture width used falls as the level rises; find the level that uses exactly all of it.
-        func solve(middle: Double) -> [Double]? {
-            // The level may pass the cap: columns above it are held at the cap, the rest keep rising.
-            var lo = 1.0, hi = p.maxStretch * 1.5
-            if shape(middle: middle, level: hi).used > 1 + 1e-4 { return nil }
-            for _ in 0..<40 {
-                let mid = (lo + hi) / 2
-                if shape(middle: middle, level: mid).used > 1 { lo = mid } else { hi = mid }
-            }
-            return shape(middle: middle, level: hi).s
-        }
-        if let s = solve(middle: p.protectedScreen) { return s }
-        guard narrowing else { return nil }
-        // The sides can't take it all: narrow the middle band until they can.
-        var lo = 0.0, hi = p.protectedScreen
-        var best = solve(middle: 0)
-        for _ in 0..<24 {
+        // The level may pass the cap: columns above it are held at the cap, the rest keep rising.
+        var lo = 1.0, hi = p.maxStretch * 1.5
+        if shape(hi).used > 1 + 1e-4 { return nil }
+        for _ in 0..<26 {
             let mid = (lo + hi) / 2
-            if let s = solve(middle: mid) { lo = mid; best = s } else { hi = mid }
+            if shape(mid).used > 1 { lo = mid } else { hi = mid }
         }
-        // Not even with no band (the expansion exceeds what the stretch cap allows): uniform stretch.
-        return best ?? [Double](repeating: r, count: m)
+        return (shape(hi).s, hi)
     }
 
     /// Table from a stretch profile: picture position = ∫ r / s du, scaled to end at exactly 1.

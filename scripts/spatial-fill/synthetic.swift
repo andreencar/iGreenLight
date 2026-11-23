@@ -38,6 +38,8 @@ struct Scene {
     var menu = false
     /// Animated HUD element (a blinking marker in a panel), to test that HUD detection tolerates it.
     var blinkingHUD = false
+    /// A range of the frame width (0…1) drawn as plain sky: no pattern, no circles (lopsided content).
+    var plain: ClosedRange<Double>? = nil
 
     static func standardHUD() -> [HUDPanel] {
         let dark = SIMD4<Double>(15, 15, 15, 255)
@@ -77,6 +79,11 @@ enum Synthetic {
             let sky = 1 - fy / Double(h)
             for x in 0..<w {
                 let fx = Double(x) + 0.5
+                if let pl = s.plain, pl.contains(fx / Double(w)) {
+                    let c = SIMD3(0.25 + 0.5 * sky, 0.3 + 0.45 * sky, 0.45 + 0.5 * sky) * s.tint * 230
+                    img.set(x, y, SIMD4(c.x * dim, c.y * dim, c.z * dim, 255))
+                    continue
+                }
                 let wx = fx + worldShift
                 var base: Double
                 switch s.pattern {

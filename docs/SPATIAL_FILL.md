@@ -28,7 +28,7 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 |---|---|---|
 | M0 | Test-frame capture, comparison harness, baselines (Fit, Zoom, Stretch) and a fixed warp through the full GPU path | **done** |
 | M1 | Column busyness (edges, motion) + a content-aware 1D warp with a true-shape middle | **done** (offline) |
-| M2 | Temporal smoothing, scene-cut detection, A/B cross-fade between tables | |
+| M2 | Temporal smoothing, scene-cut detection, cross-fade at cuts | **done** (offline) |
 | M3 | HUD detection (static, high-edge cells near the borders, with hysteresis) and a 2D delta grid that keeps HUD rigid and anchored to the screen edge | |
 | M4 | Optional seam-insertion index map as a second operator, A/B tested | |
 | M5 | Solver on the render path in real time (< 2 ms GPU at 32:9) | |
@@ -80,6 +80,24 @@ stretch cap.
 Harness (`--only m1`): 20 generated stills (subjects in and off the middle, half with HUD) at both screens.
 Results on the current settings: middle half within 2 % of true shape at 21:9, ramps ≤ 0.140 per 1 %, max
 stretch 2.9.
+
+### M2: stable over time
+
+`SpatialFillTracker.swift`, one per stream:
+
+- the column busyness is averaged over about 0.5 s, so a passing object doesn't bend the picture;
+- the table shown moves towards the target along a straight line between the two tables (which keeps it
+  monotone), at most 6 % of the picture's width per second. A dead band with hysteresis means it starts
+  moving at 0.15 % off and stops within 0.03 %, so compression noise on a still shot can't make it wobble;
+- a **scene cut** is a spike in the frame difference: at least 0.05 and 4× its recent average, with a
+  changed histogram, or at least 0.08 and 6× with similar colours. The new scene's table is solved from
+  scratch and cross-faded in over 0.25 s. The first frame of a sudden whip-pan can pass as a cut; that only
+  costs a short cross-fade.
+
+Harness (`--only m2`): 60 fps generated clips (a still shot, a pan, a moving subject, a cut, and a cut between
+lopsided scenes) with ±1.5 % noise per frame, at 21:9, styles Balanced and Gentle. A still shot moves 0.00 px
+per frame (the per-frame warp without tracking moves up to 1.4 px); the lopsided cut moves the table 90 px over
+15 frames, at most 10 % in one frame.
 
 ## Known limits
 
