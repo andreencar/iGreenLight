@@ -35,6 +35,12 @@ struct SpatialFillTemporalParams: Equatable {
     /// sudden whip-pan can pass this too; it then costs a short cross-fade, nothing worse.
     var cutStrongDifference: Float = 0.08
     var cutStrongRatio: Float = 6
+    /// Time constant of the HUD rows' weight: protection fades in and out instead of switching.
+    var hudRowsTau = 0.3
+    /// HUD protection applies to every row (default) or only to the rows the HUD is in. Per row keeps the rest
+    /// of the picture as it was, but where the two tables meet the picture shears visibly at the sides (they
+    /// differ by up to a tenth of the picture's width there); for the whole frame nothing shears.
+    var hudPerRow = false
 }
 
 final class SpatialFillTracker {
@@ -50,14 +56,23 @@ final class SpatialFillTracker {
     private var fade: (from: SpatialFillLUT, start: Double)?
     private var recentDifference: Float?
     private var following = false
+    /// HUD protection (`SpatialFillHUD`); nil when switched off.
+    let hud: SpatialFillHUD?
+    private var hudShown: SpatialFillLUT?
+    private var hudFollowing = false
+    private var hudRows = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
+    /// What the present pass draws: the table, and in HUD rows the HUD table blended in.
+    private(set) var mapping = SpatialFillMapping(lut: .identity)
     /// The table being shown, and what happened to it in the last update (for the stats overlay and tests).
     private(set) var lut: SpatialFillLUT = .identity
     private(set) var lastWasCut = false
     private(set) var cuts = 0
 
-    init(params: SpatialFillParams = SpatialFillStyle.balanced.params, temporal: SpatialFillTemporalParams = SpatialFillTemporalParams()) {
+    init(params: SpatialFillParams = SpatialFillStyle.balanced.params, temporal: SpatialFillTemporalParams = SpatialFillTemporalParams(),
+         hud: Bool = true) {
         self.params = params
         self.temporal = temporal
+        self.hud = hud ? SpatialFillHUD() : nil
     }
 
     /// New style: start over from the next frame (a deliberate change may jump).
@@ -70,6 +85,8 @@ final class SpatialFillTracker {
     func reset() {
         previous = nil; previousHistogram = nil; importance = nil; shown = nil; lastTime = nil; fade = nil
         recentDifference = nil; following = false
+        hud?.reset(); hudShown = nil; hudFollowing = false
+        hudRows = hudRows.map { _ in 0 }; mapping = SpatialFillMapping(lut: .identity)
     }
 
     /// One analysed frame at time `t` (seconds, any clock that moves forward). Returns the table to show.
@@ -101,16 +118,16 @@ final class SpatialFillTracker {
         previous = luma; previousHistogram = hist
         let target = SpatialFillWarpBuilder.lut(importance: importance!, expansion: r, params: params)
         lastWasCut = cut
-        guard let shownNow = shown else {
-            shown = target; lut = target
-            return target
-        }
-        if cut {
-            cuts += 1
-            fade = (lut, t)
-            shown = target
+        if let shownNow = shown {
+            if cut {
+                cuts += 1
+                fade = (lut, t)
+                shown = target
+            } else {
+                shown = Self.follow(shownNow, target, dt: dt, params: temporal, following: &following)
+            }
         } else {
-            shown = Self.follow(shownNow, target, dt: dt, params: temporal, following: &following)
+            shown = target
         }
         if let f = fade {
             let x = min(max((t - f.start) / temporal.cutFade, 0), 1)
@@ -120,7 +137,35 @@ final class SpatialFillTracker {
         } else {
             lut = shown!
         }
+        updateHUD(luma, dt: dt, expansion: r)
         return lut
+    }
+
+    /// HUD protection: the detector's boxes give the HUD rows and how much of each edge to keep rigid; the HUD
+    /// table follows its target like the main one, and the rows' weight eases in and out.
+    private func updateHUD(_ luma: LumaImage, dt: Double, expansion r: Double) {
+        guard let hud else { mapping = SpatialFillMapping(lut: lut); return }
+        let boxes = hud.update(luma, dt: dt)
+        var prot = SpatialFillHUD.protection(boxes, rowCount: SpatialFillMapping.rowCount)
+        if !temporal.hudPerRow, prot.left > 0 || prot.right > 0 {
+            prot.rows = prot.rows.map { _ in 1 }
+        }
+        let k = Float(1 - exp(-max(dt, 0) / temporal.hudRowsTau))
+        for i in 0..<hudRows.count { hudRows[i] += (prot.rows[i] - hudRows[i]) * (dt > 0 ? k : 1) }
+        let active = hudRows.contains { $0 > 0.002 }
+        if prot.left > 0 || prot.right > 0, let imp = importance {
+            // HUD rows are thin bands blended in vertically: steeper ramps and a higher cap there are a fair price
+            // for keeping the HUD whole (at 32:9 the normal limits leave no room for rigid edges).
+            var hp = params
+            hp.maxSlope *= 2.5; hp.maxStretch *= 1.25; hp.minRamp /= 2
+            let target = SpatialFillWarpBuilder.lut(importance: imp, expansion: r, params: hp, leftRigid: prot.left, rightRigid: prot.right)
+            // Followed like the main table but all the way (no settling short): a HUD a pixel or two off is visible.
+            var tp = temporal
+            tp.settle = 1e-6
+            hudShown = hudShown.map { Self.follow($0, target, dt: dt, params: tp, following: &hudFollowing) } ?? target
+        }
+        if !active { hudShown = nil; hudFollowing = false }
+        mapping = SpatialFillMapping(lut: lut, hudLUT: active ? hudShown : nil, rows: hudRows)
     }
 
     /// Moves `from` towards `to` by one step: exponential approach, capped speed, with the dead band's

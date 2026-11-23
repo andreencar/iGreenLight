@@ -22,6 +22,7 @@
 		1C9EAF868AEABDB095D4B64B /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A3D341B6D782C531DCC00F /* Probe.swift */; };
 		2067069C07D6763A8E22C090 /* HTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28D6F4C09D0355D56F86BE57 /* HTTP.swift */; };
 		20C381D9BD0BFF48BBA3265B /* DiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267A0434C75413B62CBE99A2 /* DiagnosticsRecorder.swift */; };
+		2163EECADF73F27A85B0115A /* SpatialFillHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF458825F2D3518FC4E73570 /* SpatialFillHUD.swift */; };
 		23B977834B1050B195B092E1 /* AWDLHoldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B2AE0999FB83D35D779420 /* AWDLHoldTests.swift */; };
 		253D8AD5ED485A78D4D116F8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 219AC80D124501324B2F92C5 /* Assets.xcassets */; };
 		25C5EDDD9BA0E7DB510D4A15 /* XboxAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = D589E1B64BAC9BE45676F849 /* XboxAuth.swift */; };
@@ -58,6 +59,7 @@
 		700DAB68BCA900CFE9E6B3A7 /* SpatialFillEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */; };
 		70244E3DCE423DBE89D33CEF /* ShaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF22C7C16135E50FB5A4D03 /* ShaderTests.swift */; };
 		7115CE3BA608100451DD7112 /* StreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37550535008536BF1AD0A9F7 /* StreamView.swift */; };
+		713F785EE977483F12BF36B9 /* SpatialFillHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF458825F2D3518FC4E73570 /* SpatialFillHUD.swift */; };
 		7247D775C95CF033E5A5D420 /* SDPSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C22C32C9DB385B8CA2A0D9E /* SDPSummary.swift */; };
 		7253C2FB6977A46B49BCCB94 /* XboxAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = D589E1B64BAC9BE45676F849 /* XboxAuth.swift */; };
 		758394550270BAA7CD0C65E4 /* TouchGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1F36C2109FB0446DC70C15 /* TouchGamepad.swift */; };
@@ -129,6 +131,7 @@
 		E8405891FCCCE7499BC18A76 /* FrameInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D18FE33219AFBC60745DA90E /* FrameInspector.swift */; };
 		E844D403B95F2E3CE6028D41 /* iGreenLightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EDCEF4D1493B49AEE542F22 /* iGreenLightApp.swift */; };
 		EA64C0828D11C616B716EF3F /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D47142685207F4194FAB963 /* Platform.swift */; };
+		EE701F36C2527364416BB541 /* SpatialFillHUDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */; };
 		EF206A34D8F0A2C3B0319F34 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C852339BD187CDD3EA03983 /* RootView.swift */; };
 		F17FBF23F63DE96D200531C1 /* AWDLHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 592BEECE0179C97B9477E8E7 /* AWDLHold.swift */; };
 		F2DE5B964F6E7AD126F0C8FE /* MicrosoftAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCE5E8C538E74074C104480D /* MicrosoftAuth.swift */; };
@@ -232,11 +235,13 @@
 		9D64985A4D6C05D3983A0F75 /* StreamSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamSession.swift; sourceTree = "<group>"; };
 		9E94610E55194968A267DEE6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9EDCEF4D1493B49AEE542F22 /* iGreenLightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iGreenLightApp.swift; sourceTree = "<group>"; };
+		A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillHUDTests.swift; sourceTree = "<group>"; };
 		A32CEDC8F31445B4712FCFC4 /* InputPacket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputPacket.swift; sourceTree = "<group>"; };
 		A3C1A5AC30532D33BB5E6A29 /* WebRTCClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRTCClient.swift; sourceTree = "<group>"; };
 		A6D1CD7E376F4DDE80A74E60 /* GamePassAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePassAPI.swift; sourceTree = "<group>"; };
 		A93F668A6E883ACDCAC1D67D /* ConsoleAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleAPI.swift; sourceTree = "<group>"; };
 		AEDF1C388561290CC162C080 /* XboxTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XboxTheme.swift; sourceTree = "<group>"; };
+		AF458825F2D3518FC4E73570 /* SpatialFillHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillHUD.swift; sourceTree = "<group>"; };
 		B47849DFBD9276F1F84E07C2 /* VTSuperResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTSuperResolution.swift; sourceTree = "<group>"; };
 		B92DF341A07782B66F9972F8 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		BBC898518C9E13A0E7FE86CA /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
@@ -317,6 +322,7 @@
 				5B8289D75E1A72175065AA1E /* SDPAndBitstreamTests.swift */,
 				FCF22C7C16135E50FB5A4D03 /* ShaderTests.swift */,
 				5FF3660C6D1DBCD706461271 /* SpatialFillEngineTests.swift */,
+				A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */,
 				7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */,
 				5F340549B30363A8F487A335 /* SpatialFillTrackerTests.swift */,
 				F60FDDCE5E81DBB80F837CA9 /* TransportOptionsTests.swift */,
@@ -352,6 +358,7 @@
 				E89FE5D0B83E636AA370CA91 /* Shaders.metal */,
 				94DC89B79AE197B9F6CFE176 /* SpatialFill.swift */,
 				6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */,
+				AF458825F2D3518FC4E73570 /* SpatialFillHUD.swift */,
 				00889ECF3CC80450ABEB5F75 /* SpatialFillTracker.swift */,
 				B47849DFBD9276F1F84E07C2 /* VTSuperResolution.swift */,
 			);
@@ -706,6 +713,7 @@
 				BD3B1EB8EBFA4249003A58C8 /* SDPAndBitstreamTests.swift in Sources */,
 				70244E3DCE423DBE89D33CEF /* ShaderTests.swift in Sources */,
 				E286DDDDD7B1944044E6C693 /* SpatialFillEngineTests.swift in Sources */,
+				EE701F36C2527364416BB541 /* SpatialFillHUDTests.swift in Sources */,
 				DC48A7AD70F8D85ABD742904 /* SpatialFillTests.swift in Sources */,
 				15CD441DB4BF5BC17DC99CC2 /* SpatialFillTrackerTests.swift in Sources */,
 				AC40ED99CF38E91750519B44 /* TransportOptionsTests.swift in Sources */,
@@ -756,6 +764,7 @@
 				CC8877C363974D99413C957F /* SmartGlass.swift in Sources */,
 				5752C9E3B2C4DC263FC71167 /* SpatialFill.swift in Sources */,
 				700DAB68BCA900CFE9E6B3A7 /* SpatialFillEngine.swift in Sources */,
+				2163EECADF73F27A85B0115A /* SpatialFillHUD.swift in Sources */,
 				F7C11EFE7102A30159C1DA2E /* SpatialFillTracker.swift in Sources */,
 				A61513CBC727D476880EB433 /* StatsExtractor.swift in Sources */,
 				A3B15063BD557E9E4E0878B3 /* StreamSession.swift in Sources */,
@@ -823,6 +832,7 @@
 				C3E3531C168D460EE6DEBA93 /* SmartGlass.swift in Sources */,
 				8C44A9A0BC4D39589C2C4F7E /* SpatialFill.swift in Sources */,
 				F85E095D167F8FB3562F8D74 /* SpatialFillEngine.swift in Sources */,
+				713F785EE977483F12BF36B9 /* SpatialFillHUD.swift in Sources */,
 				A9F5BDFF519887ABDF6EAD15 /* SpatialFillTracker.swift in Sources */,
 				2AF82ABC9A1CD44F142A8BEA /* StatsExtractor.swift in Sources */,
 				67A6C4FDDCB7BFB10424FE62 /* StreamSession.swift in Sources */,

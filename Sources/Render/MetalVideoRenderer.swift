@@ -636,14 +636,19 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
 
     // MARK: Spatial Fill
 
-    /// The bytes of `SpatialFillWarp` in Shaders.metal: a float4 (x: node count), the 257 nodes, padded to the
-    /// struct's 16-byte alignment.
+    /// The bytes of `SpatialFillWarp` in Shaders.metal: a float4 (x: node count, y: 1 = HUD table in use), the
+    /// 257 nodes, the 257 HUD nodes and 64 row weights, padded to the struct's 16-byte alignment.
     struct SpatialFillWarpBuffer {
         var bytes: [UInt8]
-        init(lut: SpatialFillLUT) {
-            var floats = [Float](repeating: 0, count: 4 + SpatialFillLUT.nodeCount)
-            floats[0] = Float(lut.nodes.count)
-            for (i, v) in lut.nodes.prefix(SpatialFillLUT.nodeCount).enumerated() { floats[4 + i] = v }
+        init(lut: SpatialFillLUT) { self.init(mapping: SpatialFillMapping(lut: lut)) }
+        init(mapping: SpatialFillMapping) {
+            let n = SpatialFillLUT.nodeCount
+            var floats = [Float](repeating: 0, count: 4 + 2 * n + SpatialFillMapping.rowCount)
+            floats[0] = Float(mapping.lut.nodes.count)
+            floats[1] = mapping.hudLUT != nil ? 1 : 0
+            for (i, v) in mapping.lut.nodes.prefix(n).enumerated() { floats[4 + i] = v }
+            if let h = mapping.hudLUT { for (i, v) in h.nodes.prefix(n).enumerated() { floats[4 + n + i] = v } }
+            for (i, v) in mapping.rows.prefix(SpatialFillMapping.rowCount).enumerated() { floats[4 + 2 * n + i] = v }
             let size = (floats.count * 4 + 15) / 16 * 16
             bytes = [UInt8](repeating: 0, count: size)
             floats.withUnsafeBytes { raw in bytes.withUnsafeMutableBytes { $0.copyMemory(from: raw) } }

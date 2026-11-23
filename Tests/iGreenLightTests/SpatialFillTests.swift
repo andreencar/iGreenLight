@@ -43,7 +43,7 @@ import Testing
 
     @Test func warpBufferMatchesTheShaderLayout() {
         let b = MetalVideoRenderer.SpatialFillWarpBuffer(lut: .identity)
-        #expect(b.bytes.count == 1056)   // float4 + 257 floats, rounded up to 16 bytes
+        #expect(b.bytes.count == 2336)   // float4 + 2 × 257 + 64 floats, rounded up to 16 bytes
         b.bytes.withUnsafeBytes { raw in
             let f = raw.bindMemory(to: Float.self)
             #expect(f[0] == 257)
@@ -51,10 +51,9 @@ import Testing
         }
     }
 
-    /// `present_spatial_fill_fragment` reads the picture where the CPU reference says.
-    /// Source: 64 vertical stripes of distinct grey levels; screen 32:9. Each output column's grey identifies
-    /// the source column it came from.
-    @Test func shaderFollowsTheReferenceMapping() throws {
+    /// Renders a 256×144 source whose grey level is its column through `present_spatial_fill_fragment` into a
+    /// 512×144 (32:9) screen with `mapping`, and the CPU reference with the same mapping.
+    func renderBoth(_ mapping: (Double) -> SpatialFillMapping) throws -> (gpu: [UInt8], cpu: RGBAImage, width: Int, height: Int) {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let lib = try device.makeDefaultLibrary(bundle: .main)
         let queue = try #require(device.makeCommandQueue())
@@ -81,8 +80,8 @@ import Testing
         let state = try device.makeRenderPipelineState(descriptor: d)
 
         let r = SpatialFillLUT.expansion(sourceAspect: Double(sw) / Double(sh), screenAspect: Double(dw) / Double(dh))
-        let lut = PanoramicWarp(expansion: r).lut
-        var table = MetalVideoRenderer.SpatialFillWarpBuffer(lut: lut)
+        let m = mapping(r)
+        var table = MetalVideoRenderer.SpatialFillWarpBuffer(mapping: m)
         var params: [SIMD4<Float>] = [SIMD4(1, 1, 0, 0), .zero, SIMD4(1, 0.5, 0, 0), .zero, .zero]   // identity uv, no deband/EDR/ambient/sharpen
 
         let cmd = try #require(queue.makeCommandBuffer())
@@ -106,13 +105,38 @@ import Testing
         out.getBytes(&bytes, bytesPerRow: dw * 4, from: MTLRegionMake2D(0, 0, dw, dh), mipmapLevel: 0)
         var reference = RGBAImage(width: sw, height: sh)
         for y in 0..<sh { for x in 0..<sw { reference.set(x, y, SIMD4(Double(x), Double(x), Double(x), 255)) } }
-        let expected = SpatialFillReference.render(reference, width: dw, height: dh, baseline: .panoramic)
-        let y = dh / 2
-        for x in 0..<dw {
-            let gpu = Int(bytes[(y * dw + x) * 4 + 1]), cpu = Int(expected.pixels[(y * dw + x) * 4 + 1])
-            // The shader samples with clamp-to-zero, so only the outermost half texel may differ.
-            if x == 0 || x == dw - 1 { continue }
-            #expect(abs(gpu - cpu) <= 1, "column \(x): GPU \(gpu), reference \(cpu)")
+        let expected = SpatialFillReference.render(reference, width: dw, height: dh, baseline: .smart, mapping: m)
+        return (bytes, expected, dw, dh)
+    }
+
+    func compareRow(_ o: (gpu: [UInt8], cpu: RGBAImage, width: Int, height: Int), _ y: Int) {
+        for x in 0..<o.width {
+            let gpu = Int(o.gpu[(y * o.width + x) * 4 + 1]), cpu = Int(o.cpu.pixels[(y * o.width + x) * 4 + 1])
+            // The shader samples with clamp-to-zero, the reference clamps to the edge: pixels that read the
+            // outermost source texel (grey 0 or 255) may differ. A steep stretch spreads it over a few pixels.
+            if cpu == 0 || cpu == 255 { continue }
+            #expect(abs(gpu - cpu) <= 1, "row \(y) column \(x): GPU \(gpu), reference \(cpu)")
         }
+    }
+
+    /// `present_spatial_fill_fragment` reads the picture where the CPU reference says.
+    @Test func shaderFollowsTheReferenceMapping() throws {
+        let o = try renderBoth { SpatialFillMapping(lut: PanoramicWarp(expansion: $0).lut) }
+        compareRow(o, o.height / 2)
+    }
+
+    /// The same with a HUD table blended in by row: full weight at the top, none in the middle, half lower down.
+    @Test func shaderBlendsTheHUDTableByRow() throws {
+        let o = try renderBoth { r in
+            let main = SpatialFillWarpBuilder.lut(importance: .flat(bins: 128), expansion: r, params: SpatialFillParams())
+            let hud = SpatialFillWarpBuilder.lut(importance: .flat(bins: 128), expansion: r, params: SpatialFillParams(), leftRigid: 0.2, rightRigid: 0.15)
+            var rows = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
+            for i in 0..<16 { rows[i] = 1 }
+            for i in 40..<64 { rows[i] = 0.5 }
+            return SpatialFillMapping(lut: main, hudLUT: hud, rows: rows)
+        }
+        for y in [5, o.height / 2, 120] { compareRow(o, y) }
+        // The HUD rows really differ: rigid from the left edge (grey 0, 1, 2… one source column per 2 screen pixels).
+        #expect(o.gpu[(5 * o.width + 40) * 4 + 1] != o.gpu[(72 * o.width + 40) * 4 + 1])
     }
 }

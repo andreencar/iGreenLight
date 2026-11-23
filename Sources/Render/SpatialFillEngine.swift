@@ -219,7 +219,7 @@ enum SpatialFillWarpBuilder {
             var rigid = [Double](repeating: 0, count: m), modSum = 0.0, freeSum = 0.0
             for k in 0..<m {
                 let u = (Double(k) + 0.5) * du
-                var v = rigidness(abs(u - 0.5) - middle / 2)
+                var v = middle > 0.01 ? rigidness(abs(u - 0.5) - middle / 2) : 0   // a band of no width is no band
                 if leftW > 0 { v = max(v, rigidness(u - leftW)) }
                 if rightW > 0 { v = max(v, rigidness((1 - u) - rightW)) }
                 rigid[k] = v

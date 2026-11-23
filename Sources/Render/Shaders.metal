@@ -158,22 +158,34 @@ static float3 srgb_to_linear(float3 c) {
 // `SpatialFillLUT.sourceX` does it. A separate entry point rather than a function constant, so the plain pass
 // can still be made with `makeFunction(name:)`.
 struct SpatialFillWarp {
-    float4 info;       // x: node count (2…257)
-    float nodes[257];  // output x → picture x, never decreasing
+    float4 info;          // x: node count (2…257), y: 1 = HUD table in use
+    float nodes[257];     // output x → picture x, never decreasing
+    float hudNodes[257];  // the same for the HUD rows (`SpatialFillMapping`)
+    float rows[64];       // weight of the HUD table per row band, top to bottom
 };
 
-static float spatial_fill_x(constant SpatialFillWarp &w, float u) {
-    float n = w.info.x - 1.0;
+static float spatial_fill_lookup(constant float *nodes, float count, float u) {
+    float n = count - 1.0;
     float t = saturate(u) * n;
     int i = min(int(t), int(n) - 1);
-    return mix(w.nodes[i], w.nodes[i + 1], t - float(i));
+    return mix(nodes[i], nodes[i + 1], t - float(i));
+}
+
+// Picture x for screen x `u` on picture row `v`: the main table, blended with the HUD table in HUD rows.
+static float spatial_fill_x(constant SpatialFillWarp &w, float u, float v) {
+    float x = spatial_fill_lookup(w.nodes, w.info.x, u);
+    if (w.info.y < 0.5) return x;
+    float t = clamp(saturate(v) * 64.0 - 0.5, 0.0, 63.0);
+    int i = min(int(t), 62);
+    float weight = mix(w.rows[i], w.rows[i + 1], t - float(i));
+    return weight > 0.0 ? mix(x, spatial_fill_lookup(w.hudNodes, w.info.x, u), weight) : x;
 }
 
 static float4 present(VOut in, texture2d<float> tex, texture2d<float> ambientTex, constant PresentParams &p,
                       constant SpatialFillWarp *warp) {
     constexpr sampler s(filter::linear, address::clamp_to_zero);
     float2 uv = in.uv * p.uv.xy + p.uv.zw;
-    if (warp) uv.x = spatial_fill_x(*warp, uv.x);
+    if (warp) uv.x = spatial_fill_x(*warp, uv.x, uv.y);
     bool bar = any(uv < 0.0) || any(uv > 1.0);
     if (bar && p.ambient.x < 0.5) return float4(0, 0, 0, 1);
     float3 c;

@@ -60,6 +60,37 @@ struct SpatialFillLUT: Equatable {
     }
 }
 
+/// What the present pass needs: the table for most of the picture, and in HUD rows a second table that keeps
+/// the HUD at its true shape and anchored to the screen edge, blended in per row band (`rows`, top to bottom).
+/// Blending two monotone tables keeps every row monotone.
+struct SpatialFillMapping: Equatable {
+    static let rowCount = 64
+    var lut: SpatialFillLUT
+    var hudLUT: SpatialFillLUT?
+    var rows: [Float] = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
+
+    init(lut: SpatialFillLUT, hudLUT: SpatialFillLUT? = nil, rows: [Float]? = nil) {
+        self.lut = lut; self.hudLUT = hudLUT
+        if let rows { self.rows = rows }
+    }
+
+    /// Weight of the HUD table at picture height `v` (0 top … 1 bottom), linear between row-band centres.
+    func rowWeight(_ v: Double) -> Double {
+        guard hudLUT != nil else { return 0 }
+        let n = Double(rows.count)
+        let t = min(max(v * n - 0.5, 0), n - 1)
+        let i = min(Int(t), rows.count - 2), f = t - Double(i)
+        return Double(rows[i]) * (1 - f) + Double(rows[i + 1]) * f
+    }
+
+    func sourceX(_ u: Double, _ v: Double) -> Double {
+        let a = lut.sourceX(u)
+        guard let h = hudLUT else { return a }
+        let w = rowWeight(v)
+        return w > 0 ? a + (h.sourceX(u) - a) * w : a
+    }
+}
+
 /// The fixed panoramic warp. The slope of picture position over output position is `A − B·(2|u − ½|)^p`:
 /// flat in the middle (stretch `centreStretch`), falling off towards the sides, with an integral of 1 so the
 /// whole picture is shown. Where a true 1:1 middle would stretch the sides past `maxEdgeStretch`, the middle
@@ -179,17 +210,18 @@ enum SpatialFillReference {
     /// Draws `source` into a `width` × `height` screen the way the present pass would (bilinear, black bars).
     /// `lut` replaces the table the warp baselines would compute (`.smart` computes one from the frame alone).
     static func render(_ source: RGBAImage, width: Int, height: Int, baseline: SpatialFillBaseline,
-                       lut given: SpatialFillLUT? = nil, params: SpatialFillParams = SpatialFillParams()) -> RGBAImage {
+                       lut given: SpatialFillLUT? = nil, mapping: SpatialFillMapping? = nil,
+                       params: SpatialFillParams = SpatialFillParams()) -> RGBAImage {
         var out = RGBAImage(width: width, height: height)
         let sw = Double(source.width), sh = Double(source.height), dw = Double(width), dh = Double(height)
         let r = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
         var lut: SpatialFillLUT?
         if r > 1.001 {
             switch baseline {
-            case .panoramic: lut = given ?? PanoramicWarp(expansion: r).lut
+            case .panoramic: lut = mapping?.lut ?? given ?? PanoramicWarp(expansion: r).lut
             case .smart:
                 let (aw, ah) = LumaImage.analysisSize(sourceWidth: source.width, sourceHeight: source.height)
-                lut = given ?? SpatialFillWarpBuilder.lut(for: source.luma(width: aw, height: ah), expansion: r, params: params)
+                lut = mapping?.lut ?? given ?? SpatialFillWarpBuilder.lut(for: source.luma(width: aw, height: ah), expansion: r, params: params)
             default: break
             }
         }
@@ -207,7 +239,8 @@ enum SpatialFillReference {
             for x in 0..<width {
                 var u = (Double(x) + 0.5 - ox) / cw
                 if u < 0 || u > 1 || v < 0 || v > 1 { out.set(x, y, SIMD4(0, 0, 0, 255)); continue }
-                if let lut { u = lut.sourceX(u) }
+                if let mapping, lut != nil { u = mapping.sourceX(u, v) }
+                else if let lut { u = lut.sourceX(u) }
                 var c = source.sample(u * sw, v * sh)
                 c[3] = 255
                 out.set(x, y, c)

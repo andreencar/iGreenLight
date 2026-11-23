@@ -29,7 +29,7 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 | M0 | Test-frame capture, comparison harness, baselines (Fit, Zoom, Stretch) and a fixed warp through the full GPU path | **done** |
 | M1 | Column busyness (edges, motion) + a content-aware 1D warp with a true-shape middle | **done** (offline) |
 | M2 | Temporal smoothing, scene-cut detection, cross-fade at cuts | **done** (offline) |
-| M3 | HUD detection (static, high-edge cells near the borders, with hysteresis) and a 2D delta grid that keeps HUD rigid and anchored to the screen edge | |
+| M3 | HUD detection and protection: HUD keeps its true shape, anchored to the screen edge | **done** (offline) |
 | M4 | Optional seam-insertion index map as a second operator, A/B tested | |
 | M5 | Solver on the render path in real time (< 2 ms GPU at 32:9) | |
 | M6–M7 | Gating (menus, letterboxed cinematics), per-game presets, polish | |
@@ -99,8 +99,31 @@ lopsided scenes) with ±1.5 % noise per frame, at 21:9, styles Balanced and Gent
 per frame (the per-frame warp without tracking moves up to 1.4 px); the lopsided cut moves the table 90 px over
 15 frames, at most 10 % in one frame.
 
+### M3: HUD protection
+
+`SpatialFillHUD.swift`. A HUD is drawn in screen space: it stays put, with sharp edges, while the world
+moves. The screen is split into 32×18 cells; on frames where the picture as a whole moves, a cell near the
+screen edges that stays still and has edges gains evidence (confirmed after about 1 s, released after 0.5 s of
+change). Confirmed cells become boxes (connected regions grown by one cell, which also covers blinking parts).
+On a still shot there's no telling a HUD from static scenery, so the evidence is held and nothing new is found.
+
+Protection is a second table with **true-shape bands at the screen edges**, as wide as the HUD reaches into the
+picture from each side and anchored to the edge (`leftRigid` / `rightRigid` in `SpatialFillWarpBuilder`).
+The shader takes both tables and a weight per row band (64), and blends them per row.
+
+By default the HUD table is used for the **whole frame**. Blending it only into the HUD rows was tried: it
+leaves the rest of the picture as it was, but the two tables differ by up to a tenth of the picture's width
+at the sides, and where they meet the picture shears visibly, even blended over a tenth of the height. A
+single table can't shear. `SpatialFillTemporalParams.hudPerRow` switches back to per-row blending for
+experiments. In HUD rows the ramps may be 2.5× steeper and the cap 25 % higher, which at 32:9 is what makes
+room for rigid edges at all.
+
+Harness (`--only m3`): HUD panels scored with SSIM against the panel at its true shape, edge-anchored, on the
+same pixel grid: 0.994–1.000 with protection, 0.22 (21:9) / 0.32 (32:9) without. No boxes on a clip without
+HUD. A HUD over a still shot isn't found.
+
 ## Known limits
 
-- The table is 1D: every row is mapped the same way, so HUD at the sides is stretched with everything else until M3.
+- HUD protection moves the stretch inward for the whole frame while a HUD is on screen (see M3).
 - The shader samples with clamp-to-zero; the outermost half texel of the picture is darker, as in the other modes.
 - iOS: captured frames go to the app's Documents folder (Files → On My iPhone → iGreenLight → Spatial Fill).
