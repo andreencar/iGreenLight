@@ -152,6 +152,30 @@ debanding on, HUD table in use; `SpatialFillGPUTests`); the tracker 0.56 ms CPU 
 Getting there needed the geometry (middle band, ramps, narrowing), which doesn't depend on the picture, to be
 cached per layout and style: each frame then solves only the content's say, a single bisection.
 
+### Alternative analysis (A/B)
+
+**Smart, alternative analysis** in the Spatial Fill setting and the stream menu: the same warp, tracking and HUD
+protection as Smart, with a different analysis of the picture, to compare the two on real streams.
+
+- Downscale (`spatial_fill_alt_downscale_fragment`): four bilinear taps a quarter of an analysis pixel either
+  side of its centre, into a half-float image, read from the decoded frame's luma plane (expanded from video
+  range); for an RGB-only frame, Rec. 709 luma compressed with x / (1 + x).
+- HUD features (`spatial_fill_cell_features`, one 8 × 8 threadgroup per cell of the 256-wide analysis image):
+  mean |dx| + |dy|, the change of the cell's mean luma since the last frame (previous means kept in a buffer),
+  and the mean luma. The CPU applies the same evidence and hysteresis as Smart: a cell with edges
+  (≥ 0.12) whose mean barely changes (≤ 0.004) while the picture moves (mean change over all cells ≥ 0.0022).
+- `SpatialFillAltAnalysis.swift` has the CPU versions; `SpatialFillAltTests` checks the GPU passes against them.
+
+Harness (`--only alt`), both analyses on the M2/M3 clips from 768×432 sources: both pass every check (no
+jitter, cuts found, no false cuts, HUD panels at SSIM 0.994, no false HUD); tracker CPU 0.48 ms (default) and
+0.36 ms (alternative, whose features come from the GPU). The alternative's thresholds were set from feature
+statistics on these same clips, so this is familiar ground, not new footage. A cell's mean luma changes little
+while a texture moves through it, so its stillness test is weaker than the default's per-pixel one: watch for
+false HUD on real streams.
+
+Also from this comparison: the cut detector's "much larger spike" rule now starts at 0.06 (was 0.08), which
+missed a cut between similar-coloured scenes from larger sources.
+
 ## Known limits
 
 - HUD protection moves the stretch inward for the whole frame while a HUD is on screen (see M3).

@@ -52,6 +52,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var spatialFillPipelineEDR: MTLRenderPipelineState!
     private var downsamplePipeline: MTLRenderPipelineState!
     private var analysisPipeline: MTLRenderPipelineState!
+    private var altDownscalePipeline: MTLRenderPipelineState!
+    private var cellFeaturesPipeline: MTLComputePipelineState!
     private var ambientPipeline: MTLRenderPipelineState!
 
     /// A decoded frame with what is known about it when it arrives.
@@ -125,7 +127,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var captureRequest: CaptureRequest?
     // Smart Spatial Fill: the tracker runs on `analysisQueue` from a small luma copy of each frame; the present
     // pass uses the latest mapping it produced (at most a frame or two old; the table moves slowly anyway).
-    private var smartMapping: (mapping: SpatialFillMapping, expansion: Double)?
+    private var smartMapping: (mapping: SpatialFillMapping, expansion: Double, mode: SpatialFillMode)?
     private var smartStatus = "-"
 
     private func read<T>(_ key: KeyPath<Config, T>) -> T { lock.lock(); defer { lock.unlock() }; return config[keyPath: key] }
@@ -289,6 +291,11 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         downsamplePipeline = try pipeline("downsample_fragment", .bgra8Unorm)
         ambientPipeline = try pipeline("ambient_fragment", .rgba16Float, blend: true)
         analysisPipeline = try pipeline("spatial_fill_analysis_fragment", .r8Unorm)
+        altDownscalePipeline = try pipeline("spatial_fill_alt_downscale_fragment", .r16Float)
+        guard let cellKernel = lib.makeFunction(name: "spatial_fill_cell_features") else {
+            throw SetupError(errorDescription: "The app's shaders are incomplete (spatial_fill_cell_features).")
+        }
+        cellFeaturesPipeline = try device.makeComputePipelineState(function: cellKernel)
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -532,15 +539,16 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         var warp: SpatialFillMapping?
         var warpLabel = ""
         if fills {
-            if config.spatialFill == .smart {
+            if config.spatialFill.isSmart {
+                let name = config.spatialFill == .smartAlt ? "smart (alt analysis)" : "smart"
                 lock.lock(); let latest = smartMapping; let st = smartStatus; lock.unlock()
-                if let latest, abs(latest.expansion - expansion) < 1e-3 {
+                if let latest, abs(latest.expansion - expansion) < 1e-3, latest.mode == config.spatialFill {
                     warp = latest.mapping
-                    warpLabel = String(format: "spatial fill smart ×%.2f, %@", expansion, st)
+                    warpLabel = String(format: "spatial fill %@ ×%.2f, %@", name, expansion, st)
                 } else {
-                    // Until the first analysis of this layout: the fixed curve.
+                    // Until the first analysis of this layout and mode: the fixed curve.
                     warp = SpatialFillMapping(lut: PanoramicWarp(expansion: expansion).lut)
-                    warpLabel = String(format: "spatial fill smart ×%.2f (starting)", expansion)
+                    warpLabel = String(format: "spatial fill %@ ×%.2f (starting)", name, expansion)
                 }
             } else {
                 let pano = PanoramicWarp(expansion: expansion)
@@ -566,9 +574,11 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         if let f = frame {
             vtActive = convert(f, cmd, targetWidth: outW, targetHeight: outH, upscaler: upscaler, chromaUpsampling: config.chromaUpsampling)
             if let request = takeCaptureRequest(), let rgb = rgbTexture { capture(rgb, cmd, request, upscaled: vtActive) }
-            if fills, config.spatialFill == .smart, let rgb = rgbTexture {
-                analyse(rgb, cmd, at: tickTime, expansion: expansion, style: config.spatialFillStyle, hud: config.spatialFillHUD)
+            if fills, config.spatialFill.isSmart, let rgb = rgbTexture {
+                analyse(rgb, lumaPlane: lastLumaPlane, cmd, at: tickTime, expansion: expansion, mode: config.spatialFill,
+                        style: config.spatialFillStyle, hud: config.spatialFillHUD)
             }
+            lastLumaPlane = nil
         }
         guard let rgb = rgbTexture, let drawable = nextDrawable() else {
             // No drawable to show it on, but the picture is converted: keep it, a redraw may want it.
@@ -697,18 +707,31 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var analysisBusy = false
     /// Only touched on `analysisQueue`.
     private var tracker: SpatialFillTracker?
-    private var trackerKey: (SpatialFillStyle, Bool)?
+    private var trackerKey: (SpatialFillStyle, Bool, SpatialFillMode)?
     private var analysisMs: Double = 0
 
+    /// The decoded frame's luma plane and how to expand it to 0…1 (black level, scale), from the last `convert`
+    /// of an NV12-type buffer; the alternative analysis reads it. Render queue.
+    private var lastLumaPlane: (texture: MTLTexture, black: Float, scale: Float)?
+    private var altAnalysisTexture: MTLTexture?
+    private var altLumaBuffer: MTLBuffer?, cellsBuffer: MTLBuffer?, previousMeansBuffer: MTLBuffer?
+
     /// Smart Spatial Fill: draws the frame's luma at 256 px wide, copies it to the CPU and hands it to the
-    /// tracker on `analysisQueue`. Render queue, with `renderLock` held.
-    private func analyse(_ rgb: MTLTexture, _ cmd: MTLCommandBuffer, at time: CFTimeInterval, expansion: Double,
-                         style: SpatialFillStyle, hud: Bool) {
+    /// tracker on `analysisQueue`. The alternative analysis (`.smartAlt`) downscales the luma plane (or the RGB
+    /// picture) with its own pass into a float image and adds the per-cell HUD features. Render queue, with
+    /// `renderLock` held.
+    private func analyse(_ rgb: MTLTexture, lumaPlane: (texture: MTLTexture, black: Float, scale: Float)?, _ cmd: MTLCommandBuffer,
+                         at time: CFTimeInterval, expansion: Double, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
         lock.lock()
         if analysisBusy { lock.unlock(); return }
         analysisBusy = true
         lock.unlock()
+        func giveUp() { lock.lock(); analysisBusy = false; lock.unlock() }
         let (aw, ah) = LumaImage.analysisSize(sourceWidth: rgb.width, sourceHeight: rgb.height)
+        if mode == .smartAlt {
+            analyseAlt(rgb, lumaPlane: lumaPlane, cmd, width: aw, height: ah, at: time, expansion: expansion, style: style, hud: hud, giveUp: giveUp)
+            return
+        }
         if analysisTexture?.width != aw || analysisTexture?.height != ah {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: aw, height: ah, mipmapped: false)
             d.usage = [.renderTarget, .shaderRead]
@@ -716,17 +739,17 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             analysisTexture = device.makeTexture(descriptor: d)
             analysisBuffer = device.makeBuffer(length: aw * ah, options: .storageModeShared)
         }
-        guard let target = analysisTexture, let buffer = analysisBuffer else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        guard let target = analysisTexture, let buffer = analysisBuffer else { giveUp(); return }
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = target
         rpd.colorAttachments[0].loadAction = .dontCare
         rpd.colorAttachments[0].storeAction = .store
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { giveUp(); return }
         enc.setRenderPipelineState(analysisPipeline)
         enc.setFragmentTexture(rgb, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
-        guard let blit = cmd.makeBlitCommandEncoder() else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        guard let blit = cmd.makeBlitCommandEncoder() else { giveUp(); return }
         blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                   sourceSize: MTLSize(width: aw, height: ah, depth: 1), to: buffer, destinationOffset: 0,
                   destinationBytesPerRow: aw, destinationBytesPerImage: aw * ah)
@@ -735,19 +758,72 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // Copied out at once: the next frame's analysis may write the buffer again.
             let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: aw * ah)
             let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(bytes[$0]) / 255 })
-            self?.analysisQueue.async { self?.track(luma, at: time, expansion: expansion, style: style, hud: hud) }
+            self?.analysisQueue.async { self?.track(luma, cells: nil, at: time, expansion: expansion, mode: mode, style: style, hud: hud) }
+        }
+    }
+
+    private func analyseAlt(_ rgb: MTLTexture, lumaPlane: (texture: MTLTexture, black: Float, scale: Float)?, _ cmd: MTLCommandBuffer,
+                            width aw: Int, height ah: Int, at time: CFTimeInterval, expansion: Double, style: SpatialFillStyle, hud: Bool,
+                            giveUp: () -> Void) {
+        let (cols, rows) = SpatialFillAltAnalysis.grid(width: aw, height: ah)
+        if altAnalysisTexture?.width != aw || altAnalysisTexture?.height != ah {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: aw, height: ah, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            d.storageMode = .private
+            altAnalysisTexture = device.makeTexture(descriptor: d)
+            altLumaBuffer = device.makeBuffer(length: aw * ah * 2, options: .storageModeShared)
+            cellsBuffer = device.makeBuffer(length: cols * rows * MemoryLayout<SIMD4<Float>>.stride, options: .storageModeShared)
+            previousMeansBuffer = device.makeBuffer(length: cols * rows * 4, options: .storageModeShared)
+            // No previous frame yet: negative means "no change".
+            if let prev = previousMeansBuffer { prev.contents().initializeMemory(as: Float.self, repeating: -1, count: cols * rows) }
+        }
+        guard let target = altAnalysisTexture, let lumaBuffer = altLumaBuffer, let cells = cellsBuffer, let prev = previousMeansBuffer else { giveUp(); return }
+        // The luma plane where there is one, else the RGB picture.
+        let source = lumaPlane?.texture ?? rgb
+        struct Params { var mode: SIMD4<Float>; var texel: SIMD4<Float> }
+        var params = Params(mode: lumaPlane.map { SIMD4(0, $0.black, $0.scale, 0) } ?? SIMD4(1, 0, 1, 0),
+                            texel: SIMD4(1 / Float(aw), 1 / Float(ah), 0, 0))
+        let rpd = MTLRenderPassDescriptor()
+        rpd.colorAttachments[0].texture = target
+        rpd.colorAttachments[0].loadAction = .dontCare
+        rpd.colorAttachments[0].storeAction = .store
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { giveUp(); return }
+        enc.setRenderPipelineState(altDownscalePipeline)
+        enc.setFragmentTexture(source, index: 0)
+        enc.setFragmentBytes(&params, length: MemoryLayout<Params>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        guard let compute = cmd.makeComputeCommandEncoder() else { giveUp(); return }
+        compute.setComputePipelineState(cellFeaturesPipeline)
+        compute.setTexture(target, index: 0)
+        compute.setBuffer(cells, offset: 0, index: 0)
+        compute.setBuffer(prev, offset: 0, index: 1)
+        compute.dispatchThreadgroups(MTLSize(width: cols, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        compute.endEncoding()
+        guard let blit = cmd.makeBlitCommandEncoder() else { giveUp(); return }
+        blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: aw, height: ah, depth: 1), to: lumaBuffer, destinationOffset: 0,
+                  destinationBytesPerRow: aw * 2, destinationBytesPerImage: aw * ah * 2)
+        blit.endEncoding()
+        cmd.addCompletedHandler { [weak self] _ in
+            let half = lumaBuffer.contents().bindMemory(to: Float16.self, capacity: aw * ah)
+            let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(half[$0]) })
+            let raw = cells.contents().bindMemory(to: SIMD4<Float>.self, capacity: cols * rows)
+            let features = (0..<(cols * rows)).map { SpatialFillCellFeature(raw[$0].x, raw[$0].y, raw[$0].z) }
+            self?.analysisQueue.async { self?.track(luma, cells: features, at: time, expansion: expansion, mode: .smartAlt, style: style, hud: hud) }
         }
     }
 
     /// Analysis queue.
-    private func track(_ luma: LumaImage, at time: CFTimeInterval, expansion: Double, style: SpatialFillStyle, hud: Bool) {
+    private func track(_ luma: LumaImage, cells: [SpatialFillCellFeature]?, at time: CFTimeInterval, expansion: Double,
+                       mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
         let start = CACurrentMediaTime()
-        if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud }) ?? true {
+        if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud || $0.2 != mode }) ?? true {
             tracker = SpatialFillTracker(params: style.params, hud: hud)
-            trackerKey = (style, hud)
+            trackerKey = (style, hud, mode)
         }
         guard let tracker else { return }
-        tracker.update(luma: luma, at: time, expansion: expansion)
+        tracker.update(luma: luma, at: time, expansion: expansion, cells: cells)
         let ms = (CACurrentMediaTime() - start) * 1000
         analysisMs = analysisMs == 0 ? ms : analysisMs * 0.95 + ms * 0.05
         let boxes = tracker.hud?.boxes.count ?? 0
@@ -755,7 +831,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
                           hud ? (boxes > 0 ? "\(boxes) boxes" : "none found") : "off", tracker.cuts)
         let mapping = tracker.mapping
         lock.lock()
-        smartMapping = (mapping, expansion)
+        smartMapping = (mapping, expansion, mode)
         smartStatus = text
         analysisBusy = false
         lock.unlock()
@@ -984,6 +1060,13 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             }
             if chromaUpsampling { p.chroma.z = 1; p.chroma.w = 1 / Self.chromaLumaSigma }
             if siting != loggedSiting { loggedSiting = siting; log("Render", "chroma siting \(siting ?? "not tagged (assuming Left)")") }
+            if let plane = CVMetalTextureGetTexture(y) {
+                // How the alternative analysis expands it: video range has black at 16 (64 in 10 bits) and white
+                // at 235 (940); 10-bit planes sample with the value in the top ten of sixteen bits.
+                let black: Float = full ? 0 : (tenBit ? 64.0 / 1023 : 16.0 / 255)
+                let span: Float = full ? 1 : (tenBit ? 876.0 / 1023 : 219.0 / 255)
+                lastLumaPlane = (plane, black, 1 / span)
+            }
             enc.setRenderPipelineState(nv12Pipeline)
             enc.setFragmentTexture(CVMetalTextureGetTexture(y), index: 0)
             enc.setFragmentTexture(CVMetalTextureGetTexture(uv), index: 1)

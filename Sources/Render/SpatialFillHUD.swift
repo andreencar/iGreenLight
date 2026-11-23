@@ -27,6 +27,12 @@ struct SpatialFillHUDParams: Equatable {
     var confirmAt = 0.6, releaseAt = 0.2
     /// More than this share of the border cells confirmed means something else (a menu, a still frame): no HUD.
     var maxCoverage = 0.45
+    /// The same tests for the alternative analysis's per-cell features (`SpatialFillAltAnalysis`): mean |dx| + |dy|
+    /// for edges, the change of the cell's mean luma for stillness, and the mean of that change over all cells
+    /// for "the picture moves".
+    var altCellEdges: Float = 0.12
+    var altCellStill: Float = 0.004
+    var altFrameMotion: Float = 0.0022
 }
 
 /// A HUD box, share of the picture (0…1).
@@ -36,13 +42,30 @@ final class SpatialFillHUD {
     let params: SpatialFillHUDParams
     private var confidence: [Double]
     private var confirmed: [Bool]
+    private var cols: Int, rows: Int
     private var previous: LumaImage?
     private(set) var boxes: [HUDBox] = []
 
     init(params: SpatialFillHUDParams = SpatialFillHUDParams()) {
         self.params = params
+        cols = params.cols; rows = params.rows
         confidence = [Double](repeating: 0, count: params.cols * params.rows)
         confirmed = [Bool](repeating: false, count: params.cols * params.rows)
+    }
+
+    /// The alternative analysis: one feature per cell of a `cols` × `rows` grid (it follows the analysis image).
+    @discardableResult
+    func update(cells: [SpatialFillCellFeature], cols c: Int, rows r: Int, dt: Double) -> [HUDBox] {
+        guard c * r == cells.count, dt > 0 else { return boxes }
+        if c != cols || r != rows {
+            cols = c; rows = r
+            confidence = [Double](repeating: 0, count: c * r); confirmed = [Bool](repeating: false, count: c * r)
+        }
+        let p = params
+        let motion = cells.reduce(Float(0)) { $0 + $1.y } / Float(cells.count)
+        evidence(still: cells.map { $0.y < p.altCellStill }, edgy: cells.map { $0.x > p.altCellEdges },
+                 moving: motion > p.altFrameMotion, dt: dt)
+        return boxes
     }
 
     func reset() {
@@ -71,22 +94,31 @@ final class SpatialFillHUD {
             }
         } } }
         frameChange /= Float(w * h)
-        // Evidence only while the picture moves.
-        if frameChange > p.frameMotion {
+        if cols != p.cols || rows != p.rows {
+            cols = p.cols; rows = p.rows
+            confidence = [Double](repeating: 0, count: cols * rows); confirmed = [Bool](repeating: false, count: cols * rows)
+        }
+        evidence(still: (0..<change.count).map { change[$0] / counts[$0] < p.cellStill },
+                 edgy: (0..<edges.count).map { edges[$0] / counts[$0] > p.cellEdges },
+                 moving: frameChange > p.frameMotion, dt: dt)
+        return boxes
+    }
+
+    /// Evidence only while the picture moves: border cells that stay still with edges gain it, cells that
+    /// change lose it; hysteresis between `confirmAt` and `releaseAt`. Then the boxes.
+    private func evidence(still: [Bool], edgy: [Bool], moving: Bool, dt: Double) {
+        let p = params
+        if moving {
             for c in 0..<confidence.count {
-                let cx = c % p.cols, cy = c / p.cols
-                let ux = (Double(cx) + 0.5) / Double(p.cols), uy = (Double(cy) + 0.5) / Double(p.rows)
+                let ux = (Double(c % cols) + 0.5) / Double(cols), uy = (Double(c / cols) + 0.5) / Double(rows)
                 let border = ux < p.borderX || ux > 1 - p.borderX || uy < p.borderY || uy > 1 - p.borderY
-                let still = change[c] / counts[c] < p.cellStill
-                let edgy = edges[c] / counts[c] > p.cellEdges
-                if border && still && edgy { confidence[c] = min(confidence[c] + dt / p.confirmSeconds, 1) }
-                else if !still { confidence[c] = max(confidence[c] - dt / p.releaseSeconds, 0) }
+                if border && still[c] && edgy[c] { confidence[c] = min(confidence[c] + dt / p.confirmSeconds, 1) }
+                else if !still[c] { confidence[c] = max(confidence[c] - dt / p.releaseSeconds, 0) }
                 if confidence[c] >= p.confirmAt { confirmed[c] = true }
                 if confidence[c] <= p.releaseAt { confirmed[c] = false }
             }
         }
-        boxes = Self.boxes(confirmed, cols: p.cols, rows: p.rows, maxCoverage: p.maxCoverage, border: (p.borderX, p.borderY))
-        return boxes
+        boxes = Self.boxes(confirmed, cols: cols, rows: rows, maxCoverage: p.maxCoverage, border: (p.borderX, p.borderY))
     }
 
     /// Connected regions of confirmed cells (8-neighbour), grown by one cell, as boxes. Single cells don't count.

@@ -16,15 +16,18 @@ import UniformTypeIdentifiers
 
 /// What Spatial Fill does when the screen is wider than the picture.
 enum SpatialFillMode: String, CaseIterable, Identifiable, Codable {
-    case off, panoramic, smart
+    case off, panoramic, smart, smartAlt
     var id: String { rawValue }
     var label: String {
         switch self {
         case .off: "Off (use the Scaling setting)"
         case .panoramic: "Panoramic (fixed warp)"
         case .smart: "Smart (follows the picture)"
+        case .smartAlt: "Smart, alternative analysis"
         }
     }
+    /// Both Smart modes: the same warp, tracking and HUD protection; only the analysis differs.
+    var isSmart: Bool { self == .smart || self == .smartAlt }
 }
 
 struct SpatialFillLUT: Equatable {

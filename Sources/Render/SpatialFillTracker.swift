@@ -33,7 +33,7 @@ struct SpatialFillTemporalParams: Equatable {
     var cutHistogram: Float = 0.2
     /// …or, with similar colours, a much larger spike (a new scene in the same palette). The first frame of a
     /// sudden whip-pan can pass this too; it then costs a short cross-fade, nothing worse.
-    var cutStrongDifference: Float = 0.08
+    var cutStrongDifference: Float = 0.06
     var cutStrongRatio: Float = 6
     /// Time constant of the HUD rows' weight: protection fades in and out instead of switching.
     var hudRowsTau = 0.3
@@ -90,8 +90,10 @@ final class SpatialFillTracker {
     }
 
     /// One analysed frame at time `t` (seconds, any clock that moves forward). Returns the table to show.
+    /// `cells`: the alternative analysis's per-cell features (`SpatialFillAltAnalysis`), which then drive the HUD
+    /// detection instead of the pixels.
     @discardableResult
-    func update(luma: LumaImage, at t: Double, expansion r: Double) -> SpatialFillLUT {
+    func update(luma: LumaImage, at t: Double, expansion r: Double, cells: [SpatialFillCellFeature]? = nil) -> SpatialFillLUT {
         let hist = Self.histogram(luma)
         let dt = lastTime.map { min(max(t - $0, 0), 0.25) } ?? 0
         lastTime = t
@@ -138,15 +140,21 @@ final class SpatialFillTracker {
         } else {
             lut = shown!
         }
-        updateHUD(luma, dt: dt, expansion: r, gradient: gradient)
+        updateHUD(luma, dt: dt, expansion: r, gradient: gradient, cells: cells)
         return lut
     }
 
     /// HUD protection: the detector's boxes give the HUD rows and how much of each edge to keep rigid; the HUD
     /// table follows its target like the main one, and the rows' weight eases in and out.
-    private func updateHUD(_ luma: LumaImage, dt: Double, expansion r: Double, gradient: [Float]) {
+    private func updateHUD(_ luma: LumaImage, dt: Double, expansion r: Double, gradient: [Float], cells: [SpatialFillCellFeature]?) {
         guard let hud else { mapping = SpatialFillMapping(lut: lut); return }
-        let boxes = hud.update(luma, dt: dt, gradient: gradient)
+        let boxes: [HUDBox]
+        if let cells {
+            let g = SpatialFillAltAnalysis.grid(width: luma.width, height: luma.height)
+            boxes = hud.update(cells: cells, cols: g.cols, rows: g.rows, dt: dt)
+        } else {
+            boxes = hud.update(luma, dt: dt, gradient: gradient)
+        }
         var prot = SpatialFillHUD.protection(boxes, rowCount: SpatialFillMapping.rowCount)
         if !temporal.hudPerRow, prot.left > 0 || prot.right > 0 {
             prot.rows = prot.rows.map { _ in 1 }

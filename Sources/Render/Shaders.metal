@@ -102,6 +102,63 @@ fragment float4 spatial_fill_analysis_fragment(VOut in [[stage_in]], texture2d<f
     return float4(sum / 16.0, 0, 0, 1);
 }
 
+// Spatial Fill, alternative analysis (`SpatialFillAltAnalysis.swift`): each analysis pixel is the mean of four
+// bilinear taps a quarter of an analysis pixel either side of its centre, into a float target. `p.mode.x`: 0 = the
+// source is a luma plane (expanded by `p.mode.y` black level and `p.mode.z` scale), 1 = RGB (Rec. 709 luma,
+// compressed with x / (1 + x)). `p.texel.xy`: one analysis pixel in uv.
+struct AltDownscaleParams { float4 mode; float4 texel; };
+
+fragment float4 spatial_fill_alt_downscale_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]],
+                                                    constant AltDownscaleParams &p [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float sum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        float2 o = float2((k & 1) ? 0.25 : -0.25, (k & 2) ? 0.25 : -0.25) * p.texel.xy;
+        float4 c = tex.sample(s, in.uv + o);
+        float l;
+        if (p.mode.x < 0.5) {
+            l = saturate((c.r - p.mode.y) * p.mode.z);
+        } else {
+            l = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
+            l = l / (1.0 + l);
+        }
+        sum += l;
+    }
+    return float4(sum * 0.25, 0, 0, 1);
+}
+
+// Per 8 × 8 cell of the analysis image, one threadgroup: the mean gradient |dx| + |dy| (each pixel against its
+// right and lower neighbours, clamped at the image edge), the change of the cell's mean luma since the last frame
+// (`previous`, negative: no last frame, no change), and the mean luma. `previous` is updated for the next frame.
+kernel void spatial_fill_cell_features(texture2d<float, access::read> luma [[texture(0)]],
+                                       device float4 *cells [[buffer(0)]],
+                                       device float *previous [[buffer(1)]],
+                                       uint2 tid [[thread_position_in_threadgroup]],
+                                       uint2 cell [[threadgroup_position_in_grid]],
+                                       uint2 cellsPerGrid [[threadgroups_per_grid]]) {
+    threadgroup float grad[64];
+    threadgroup float lum[64];
+    uint w = luma.get_width(), h = luma.get_height();
+    uint2 pos = cell * 8 + tid;
+    uint2 right = uint2(min(pos.x + 1, w - 1), pos.y), down = uint2(pos.x, min(pos.y + 1, h - 1));
+    float v = luma.read(pos).r;
+    uint i = tid.y * 8 + tid.x;
+    grad[i] = abs(luma.read(right).r - v) + abs(luma.read(down).r - v);
+    lum[i] = v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint stride = 32; stride > 0; stride >>= 1) {   // tree reduction
+        if (i < stride) { grad[i] += grad[i + stride]; lum[i] += lum[i + stride]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (i == 0) {
+        uint c = cell.y * cellsPerGrid.x + cell.x;
+        float mean = lum[0] / 64.0;
+        float prev = previous[c];
+        cells[c] = float4(grad[0] / 64.0, prev < 0.0 ? 0.0 : abs(mean - prev), mean, 0.0);
+        previous[c] = mean;
+    }
+}
+
 // Quarter-size box downsample (four bilinear taps cover a 4×4 block). First step of the ambient chain.
 fragment float4 downsample_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);

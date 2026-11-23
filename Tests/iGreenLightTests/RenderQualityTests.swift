@@ -452,6 +452,60 @@ private final class Presented: @unchecked Sendable {
         #expect(renderer.framesRendered == 1)   // and only once
     }
 
+    /// A 640×360 NV12 frame: diagonal stripes moving `i` × 3 px, and a HUD panel with marks fixed at the top left.
+    private func movingFrame(_ i: Int) throws -> RTCVideoFrame {
+        var pb: CVPixelBuffer?
+        let attrs: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+        CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, attrs as CFDictionary, &pb)
+        let buffer = try #require(pb)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let y = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        for row in 0..<360 { for col in 0..<640 {
+            var v: UInt8 = ((col + i * 3 + row / 3) / 16) % 2 == 0 ? 170 : 90
+            if col >= 16, col < 100, row >= 16, row < 90 { v = (col % 8 < 4 && row % 12 < 6) ? 240 : 15 }
+            y[row * stride + col] = v
+        } }
+        memset(CVPixelBufferGetBaseAddressOfPlane(buffer, 1), 0x80, CVPixelBufferGetBytesPerRowOfPlane(buffer, 1) * 180)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let rtp = Int32(3000 + i * 1500)
+        let f = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: buffer), rotation: ._0, timeStampNs: Int64(rtp) * 1_000_000_000 / 90_000)
+        f.timeStamp = rtp
+        return f
+    }
+
+    /// Smart Spatial Fill on the live path: frames arrive from another thread at 60 fps into a drawable wider than
+    /// the picture; the analysis runs alongside, nothing is dropped, and the HUD is found.
+    @Test(arguments: [SpatialFillMode.smart, .smartAlt]) func smartSpatialFillRunsOnLiveFrames(mode: SpatialFillMode) async throws {
+        let renderer = try MetalVideoRenderer()
+        renderer.spatialFill = mode
+        renderer.upscaler = .off
+        let v = MTKView(frame: CGRect(x: 0, y: 0, width: 960, height: 300))
+        renderer.configure(v)
+        v.isPaused = true
+        v.enableSetNeedsDisplay = false
+        v.drawableSize = CGSize(width: 960, height: 300)   // 3.2:1, wider than 32:9
+        v.draw()
+        let frames = try (0..<240).map { try movingFrame($0) }
+        let start = CACurrentMediaTime()
+        for (i, f) in frames.enumerated() {
+            DispatchQueue.global().async { renderer.renderFrame(f) }
+            // 60 fps by the clock, not by sleeps adding up.
+            let due = start + Double(i + 1) / 60
+            let wait = due - CACurrentMediaTime()
+            if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+        }
+        try await wait { renderer.framesRendered >= 240 }
+        #expect(renderer.framesRendered >= 236, "\(renderer.framesRendered) of 240 drawn")
+        let status = renderer.spatialFillStatus
+        #expect(status.contains("analysis"), "\(status)")
+        #expect(status.contains("1 boxes"), "the HUD panel: \(status)")
+        #expect(renderer.upscaleStatus.contains(mode == .smart ? "spatial fill smart ×" : "spatial fill smart (alt analysis) ×")
+                && !renderer.upscaleStatus.contains("starting"), "\(renderer.upscaleStatus)")
+        print("live path (\(mode)): \(renderer.framesRendered) of 240 frames drawn; \(status); \(renderer.timingSummary)")
+        _ = v
+    }
+
     @Test func switchingModesMidStreamLosesNoFrame() async throws {
         let renderer = try MetalVideoRenderer()
         let v = view(renderer)

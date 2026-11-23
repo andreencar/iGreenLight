@@ -366,7 +366,7 @@ struct StreamView: View {
             Text("path: \(s.path)")
             Text("server video: \(s.serverSize ?? "-")  requested: \(settings.requestedSize.width)x\(settings.requestedSize.height)")
             Text("upscale: \(s.upscale)  [\(settings.scaling.rawValue)]")
-            if settings.spatialFill == .smart { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
+            if settings.spatialFill.isSmart { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
             if let note = s.frameRateNote { Text("protect frame rate: \(note)").foregroundStyle(.orange) }
             if let note = s.sharpenNote { Text("adaptive: \(note)") }
             Text("render cost: \(session.renderer?.timingSummary ?? "-")")
@@ -488,7 +488,7 @@ struct StreamMenu: View {
                         XboxChoiceRow(id: "menu-sharpness", title: "Sharpening", options: Array(0...10), label: { $0 == 0 ? "Off" : "\($0)" }, selection: $settings.sharpness)
                         XboxToggleRow(id: "menu-ambient", title: "Ambient bars", isOn: $settings.ambientBars)
                         XboxChoiceRow(id: "menu-spatialfill", title: "Spatial Fill (experimental)", options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
-                        if settings.spatialFill == .smart {
+                        if settings.spatialFill.isSmart {
                             XboxChoiceRow(id: "menu-spatialfill-style", title: "Spatial Fill style", options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
                             XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD's shape", isOn: $settings.spatialFillHUD)
                         }
