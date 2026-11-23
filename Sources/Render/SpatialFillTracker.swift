@@ -109,7 +109,8 @@ final class SpatialFillTracker {
             // The cut itself doesn't count towards "recent".
             if !cut { recentDifference = recent + (diff - recent) * Float(1 - exp(-max(dt, 1.0 / 120) / 0.5)) }
         }
-        let current = SpatialFillImportance.columns(luma, previous: cut ? nil : previous, params: params)
+        let gradient = luma.sobelMagnitude()
+        let current = SpatialFillImportance.columns(luma, previous: cut ? nil : previous, params: params, gradient: gradient)
         if cut || importance == nil {
             importance = current
         } else if let imp = importance {
@@ -137,15 +138,15 @@ final class SpatialFillTracker {
         } else {
             lut = shown!
         }
-        updateHUD(luma, dt: dt, expansion: r)
+        updateHUD(luma, dt: dt, expansion: r, gradient: gradient)
         return lut
     }
 
     /// HUD protection: the detector's boxes give the HUD rows and how much of each edge to keep rigid; the HUD
     /// table follows its target like the main one, and the rows' weight eases in and out.
-    private func updateHUD(_ luma: LumaImage, dt: Double, expansion r: Double) {
+    private func updateHUD(_ luma: LumaImage, dt: Double, expansion r: Double, gradient: [Float]) {
         guard let hud else { mapping = SpatialFillMapping(lut: lut); return }
-        let boxes = hud.update(luma, dt: dt)
+        let boxes = hud.update(luma, dt: dt, gradient: gradient)
         var prot = SpatialFillHUD.protection(boxes, rowCount: SpatialFillMapping.rowCount)
         if !temporal.hudPerRow, prot.left > 0 || prot.right > 0 {
             prot.rows = prot.rows.map { _ in 1 }

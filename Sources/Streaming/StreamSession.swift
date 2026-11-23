@@ -518,6 +518,8 @@ final class StreamSession: ObservableObject {
     func applySettings() {
         renderer?.scaling = settings.scaling
         renderer?.spatialFill = settings.spatialFill
+        renderer?.spatialFillStyle = settings.spatialFillStyle
+        renderer?.spatialFillHUD = settings.spatialFillHUD
         renderer?.upscaler = settings.upscaler
         renderer?.deband = settings.deband
         renderer?.sharpness = settings.sharpness

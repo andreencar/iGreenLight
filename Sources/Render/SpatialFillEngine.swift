@@ -37,6 +37,29 @@ struct LumaImage {
     }
 }
 
+extension LumaImage {
+    /// Sobel gradient magnitude per pixel (0 on the border), computed once per frame and shared by the column
+    /// importance and the HUD detector.
+    func sobelMagnitude() -> [Float] {
+        let w = width, h = height
+        var out = [Float](repeating: 0, count: w * h)
+        guard w >= 3, h >= 3 else { return out }
+        pixels.withUnsafeBufferPointer { p in
+            out.withUnsafeMutableBufferPointer { o in
+                for y in 1..<(h - 1) {
+                    let r0 = (y - 1) * w, r1 = y * w, r2 = (y + 1) * w
+                    for x in 1..<(w - 1) {
+                        let gx = (p[r0 + x + 1] + 2 * p[r1 + x + 1] + p[r2 + x + 1]) - (p[r0 + x - 1] + 2 * p[r1 + x - 1] + p[r2 + x - 1])
+                        let gy = (p[r2 + x - 1] + 2 * p[r2 + x] + p[r2 + x + 1]) - (p[r0 + x - 1] + 2 * p[r0 + x] + p[r0 + x + 1])
+                        o[r1 + x] = (gx * gx + gy * gy).squareRoot()
+                    }
+                }
+            }
+        }
+        return out
+    }
+}
+
 extension RGBAImage {
     /// Box-filtered Rec. 709 luma at `width` × `height`.
     func luma(width w: Int, height h: Int) -> LumaImage {
@@ -109,21 +132,20 @@ struct SpatialFillImportance: Equatable {
 
     static func flat(bins: Int) -> SpatialFillImportance { SpatialFillImportance(content: [Float](repeating: 1, count: bins)) }
 
-    /// `previous` (the last analysed frame) adds motion; nil leaves it out.
-    static func columns(_ luma: LumaImage, previous: LumaImage?, params p: SpatialFillParams) -> SpatialFillImportance {
+    /// `previous` (the last analysed frame) adds motion; nil leaves it out. `gradient`: the frame's
+    /// `sobelMagnitude()` if already computed.
+    static func columns(_ luma: LumaImage, previous: LumaImage?, params p: SpatialFillParams, gradient: [Float]? = nil) -> SpatialFillImportance {
         let w = luma.width, h = luma.height
+        let sobel = gradient ?? luma.sobelMagnitude()
         var grad = [Float](repeating: 0, count: w), motion = [Float](repeating: 0, count: w)
-        for y in 1..<(h - 1) {
-            for x in 1..<(w - 1) {
-                // Sobel magnitude.
-                let gx = (luma[x + 1, y - 1] + 2 * luma[x + 1, y] + luma[x + 1, y + 1]) - (luma[x - 1, y - 1] + 2 * luma[x - 1, y] + luma[x - 1, y + 1])
-                let gy = (luma[x - 1, y + 1] + 2 * luma[x, y + 1] + luma[x + 1, y + 1]) - (luma[x - 1, y - 1] + 2 * luma[x, y - 1] + luma[x + 1, y - 1])
-                grad[x] += (gx * gx + gy * gy).squareRoot()
-            }
+        sobel.withUnsafeBufferPointer { g in
+            for y in 1..<(h - 1) { let row = y * w; for x in 1..<(w - 1) { grad[x] += g[row + x] } }
         }
         grad[0] = grad[1]; grad[w - 1] = grad[w - 2]
         if let prev = previous, prev.width == w, prev.height == h {
-            for y in 0..<h { for x in 0..<w { motion[x] += abs(luma[x, y] - prev[x, y]) } }
+            luma.pixels.withUnsafeBufferPointer { a in prev.pixels.withUnsafeBufferPointer { b in
+                for y in 0..<h { let row = y * w; for x in 0..<w { motion[x] += abs(a[row + x] - b[row + x]) } }
+            } }
         }
         func normalised(_ a: [Float]) -> [Float] {
             let mean = a.reduce(0, +) / Float(a.count)
@@ -145,7 +167,7 @@ struct SpatialFillImportance: Equatable {
 
 enum SpatialFillWarpBuilder {
     /// Samples of the screen width the profile is built on.
-    static let samples = 512
+    static let samples = 256
 
     /// The table for expansion `r`. `leftRigid` / `rightRigid`: picture widths (0…1) from the left / right edge
     /// that keep their true shape, anchored to the screen edge (HUD protection; 0 = none).
@@ -169,24 +191,30 @@ enum SpatialFillWarpBuilder {
         let m = samples
         let flat = [Double](repeating: 1, count: m)
         let leftW = min(max(leftRigid, 0), 0.45) / r, rightW = min(max(rightRigid, 0), 0.45) / r
-        func ramp(_ level: Double) -> Double { max(p.minRamp, 1.5 * (min(level, p.maxStretch) - 1) / (p.maxSlope * 100)) }
-        // Geometry: the widest middle band (up to the setting) whose sides can take the rest.
-        var middle = p.protectedScreen
-        var base = solveLevel(middle: middle, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p)
-        if base == nil {
+        var solver = LevelSolver(m: m, expansion: r, params: p, leftW: leftW, rightW: rightW)
+        // Geometry doesn't depend on the picture: solved once per layout and style, then reused frame after frame.
+        let key = GeometryKey(expansion: r, params: p, leftW: leftW, rightW: rightW)
+        let cached = geometryCache.lookup(key)
+        let geo: Geometry? = cached ?? {
+            // The widest middle band (up to the setting) whose sides can take the rest.
+            var middle = p.protectedScreen
+            if let ok = solver.solve(middle: middle, mod: flat) { return Geometry(s: ok.s, middle: middle, ramp: ok.ramp) }
+            // Narrowing: with the widest ramp the cap allows (the level ends up at or near the cap here).
+            let wide = solver.rampWidth(p.maxStretch)
             var lo = 0.0, hi = middle
             middle = 0
-            base = solveLevel(middle: 0, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p)
-            for _ in 0..<16 {
+            guard solver.solve(middle: 0, mod: flat, ramp: wide) != nil else { return nil }
+            for _ in 0..<9 {   // to 0.1 % of the screen
                 let mid = (lo + hi) / 2
-                if let ok = solveLevel(middle: mid, ramp: ramp, leftW: leftW, rightW: rightW, mod: flat, expansion: r, params: p) {
-                    lo = mid; middle = mid; base = ok
-                } else { hi = mid }
+                if solver.solve(middle: mid, mod: flat, ramp: wide) != nil { lo = mid; middle = mid } else { hi = mid }
             }
-        }
-        guard let geometric = base else { return [Double](repeating: r, count: m) }   // beyond the stretch cap everywhere
+            guard let ok = solver.solve(middle: middle, mod: flat) ?? solver.solve(middle: middle, mod: flat, ramp: wide) else { return nil }
+            return Geometry(s: ok.s, middle: middle, ramp: ok.ramp)
+        }()
+        if cached == nil { geometryCache.store(key, geo) }
+        guard let geometric = geo else { return [Double](repeating: r, count: m) }   // beyond the stretch cap everywhere
+        let middle = geometric.middle
         // Content: the ramps keep the width geometry gave them.
-        let fixedRamp = ramp(geometric.level)
         let n = imp.content.count
         guard p.contentStrength > 0, n > 0 else { return geometric.s }
         for strength in [p.contentStrength, p.contentStrength / 2] {
@@ -196,56 +224,124 @@ enum SpatialFillWarpBuilder {
                 mod[k] = min(max(pow(1 / max(c, 0.1), strength), 0.85), 1.18)
             }
             mod = gaussian(mod, sigma: 0.06 * Double(m))
-            if let ok = solveLevel(middle: middle, ramp: { _ in fixedRamp }, leftW: leftW, rightW: rightW, mod: mod, expansion: r, params: p) {
-                return ok.s
-            }
+            if let ok = solver.solve(middle: middle, mod: mod, ramp: geometric.ramp) { return ok.s }
         }
         return geometric.s
     }
 
-    /// The side level at which the picture fits exactly, by bisection; nil if even the highest level leaves
-    /// picture over (the bands and ramps take too much of the screen).
-    private static func solveLevel(middle: Double, ramp: (Double) -> Double, leftW: Double, rightW: Double, mod: [Double],
-                                   expansion r: Double, params p: SpatialFillParams) -> (s: [Double], level: Double)? {
-        let m = mod.count, du = 1 / Double(m)
-        func shape(_ level: Double) -> (s: [Double], used: Double) {
-            let w = ramp(level)
-            func rigidness(_ d: Double) -> Double {   // d: distance outside the band (≤ 0 inside); smoothstep ramp
-                if d <= 0 { return 1 }
-                if d >= w { return 0 }
-                let t = 1 - d / w
-                return t * t * (3 - 2 * t)
+    private struct GeometryKey: Equatable {
+        var expansion: Double, params: SpatialFillParams, leftW: Double, rightW: Double
+    }
+    private struct Geometry { var s: [Double], middle: Double, ramp: Double }
+
+    /// The last few geometries (layouts × styles × HUD extents), shared by every caller; any thread.
+    private final class GeometryCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(GeometryKey, Geometry?)] = []
+        func lookup(_ k: GeometryKey) -> Geometry?? {
+            lock.lock(); defer { lock.unlock() }
+            return entries.first { $0.0 == k }.map { $0.1 }
+        }
+        func store(_ k: GeometryKey, _ g: Geometry?) {
+            lock.lock(); defer { lock.unlock() }
+            entries.removeAll { $0.0 == k }
+            entries.insert((k, g), at: 0)
+            if entries.count > 8 { entries.removeLast() }
+        }
+    }
+    private static let geometryCache = GeometryCache()
+
+    /// Finds the side level at which the picture fits exactly. Buffers are kept between calls.
+    private struct LevelSolver {
+        let m: Int, r: Double, p: SpatialFillParams, leftW: Double, rightW: Double
+        var rigid: [Double], s: [Double]
+
+        init(m: Int, expansion: Double, params: SpatialFillParams, leftW: Double, rightW: Double) {
+            self.m = m; r = expansion; p = params; self.leftW = leftW; self.rightW = rightW
+            rigid = [Double](repeating: 0, count: m); s = [Double](repeating: 1, count: m)
+        }
+
+        /// Ramp width for a side level: a smoothstep's steepest slope is 1.5 × its average.
+        func rampWidth(_ level: Double) -> Double { max(p.minRamp, 1.5 * (min(level, p.maxStretch) - 1) / (p.maxSlope * 100)) }
+
+        /// With `ramp` nil the ramp width follows the level (a few rounds of fixed point); otherwise it is fixed.
+        /// nil if even the highest level leaves picture over (the bands and ramps take too much of the screen).
+        mutating func solve(middle: Double, mod: [Double], ramp fixedRamp: Double? = nil) -> (s: [Double], level: Double, ramp: Double)? {
+            var ramp = fixedRamp ?? rampWidth(r)
+            var result: (s: [Double], level: Double, ramp: Double)?
+            for _ in 0..<(fixedRamp == nil ? 3 : 1) {
+                guard let level = bisect(middle: middle, ramp: ramp, mod: mod) else { return nil }
+                result = (s, level, ramp)
+                if fixedRamp != nil { break }
+                let next = rampWidth(level)
+                if abs(next - ramp) < 1e-3 { break }
+                ramp = next
             }
-            var rigid = [Double](repeating: 0, count: m), modSum = 0.0, freeSum = 0.0
-            for k in 0..<m {
-                let u = (Double(k) + 0.5) * du
-                var v = middle > 0.01 ? rigidness(abs(u - 0.5) - middle / 2) : 0   // a band of no width is no band
-                if leftW > 0 { v = max(v, rigidness(u - leftW)) }
-                if rightW > 0 { v = max(v, rigidness((1 - u) - rightW)) }
-                rigid[k] = v
-                modSum += mod[k] * (1 - v); freeSum += 1 - v
+            if let res = result, fixedRamp == nil, abs(rampWidth(res.level) - res.ramp) > 1e-3 {
+                // Settle on the ramp of the final level (the slope limit holds either way: see the envelope).
+                guard let level = bisect(middle: middle, ramp: rampWidth(res.level), mod: mod) else { return res }
+                return (s, level, rampWidth(res.level))
+            }
+            return result
+        }
+
+        private mutating func bisect(middle: Double, ramp: Double, mod: [Double]) -> Double? {
+            let m = self.m, du = 1 / Double(m), r = self.r
+            let cap = p.maxStretch, step = p.maxSlope * 100 / Double(m)
+            let leftW = self.leftW, rightW = self.rightW
+            var modSum = 0.0, freeSum = 0.0
+            rigid.withUnsafeMutableBufferPointer { rg in
+                mod.withUnsafeBufferPointer { md in
+                    for k in 0..<m {
+                        let u = (Double(k) + 0.5) * du
+                        // Rigidness: 1 in a band, smoothstep down to 0 over `ramp` outside it.
+                        @inline(__always) func rigidness(_ d: Double) -> Double {
+                            if d <= 0 { return 1 }
+                            if d >= ramp { return 0 }
+                            let t = 1 - d / ramp
+                            return t * t * (3 - 2 * t)
+                        }
+                        var v = middle > 0.01 ? rigidness(abs(u - 0.5) - middle / 2) : 0   // a band of no width is no band
+                        if leftW > 0 { v = max(v, rigidness(u - leftW)) }
+                        if rightW > 0 { v = max(v, rigidness((1 - u) - rightW)) }
+                        rg[k] = v
+                        modSum += md[k] * (1 - v); freeSum += 1 - v
+                    }
+                }
             }
             let modMean = freeSum > 1e-9 ? modSum / freeSum : 1
-            var s = [Double](repeating: 1, count: m)
-            for k in 0..<m {
-                let free = min(max(level * mod[k] / modMean, 1), p.maxStretch)
-                s[k] = rigid[k] + (1 - rigid[k]) * free
+            let rigidCopy = rigid
+            // Picture width used at a level (falls as the level rises), leaving the profile in `out`.
+            func used(_ level: Double, _ out: UnsafeMutableBufferPointer<Double>) -> Double {
+                rigidCopy.withUnsafeBufferPointer { rg in
+                    mod.withUnsafeBufferPointer { md in
+                        let scale = level / modMean
+                        for k in 0..<m {
+                            let free = min(max(scale * md[k], 1), cap)
+                            out[k] = rg[k] + (1 - rg[k]) * free
+                        }
+                    }
+                }
+                // Lipschitz lower envelope (forward and backward pass): no two neighbouring samples differ by more
+                // than the slope limit allows. It only lowers peaks, so the true-shape bands stay at 1.
+                for k in 1..<m { out[k] = min(out[k], out[k - 1] + step) }
+                for k in stride(from: m - 2, through: 0, by: -1) { out[k] = min(out[k], out[k + 1] + step) }
+                var total = 0.0
+                for k in 0..<m { total += 1 / out[k] }
+                return total * du * r
             }
-            // Lipschitz lower envelope (forward and backward pass): no two neighbouring samples differ by more
-            // than the slope limit allows. It only lowers peaks, so the true-shape bands stay at 1.
-            let step = p.maxSlope * 100 / Double(m)
-            for k in 1..<m { s[k] = min(s[k], s[k - 1] + step) }
-            for k in stride(from: m - 2, through: 0, by: -1) { s[k] = min(s[k], s[k + 1] + step) }
-            return (s, s.reduce(0) { $0 + du * r / $1 })
+            // The level may pass the cap: columns above it are held at the cap, the rest keep rising.
+            return s.withUnsafeMutableBufferPointer { out -> Double? in
+                var lo = 1.0, hi = cap * 1.5
+                if used(hi, out) > 1 + 1e-4 { return nil }
+                for _ in 0..<20 {
+                    let mid = (lo + hi) / 2
+                    if used(mid, out) > 1 { lo = mid } else { hi = mid }
+                }
+                _ = used(hi, out)   // leave the profile at the answer
+                return hi
+            }
         }
-        // The level may pass the cap: columns above it are held at the cap, the rest keep rising.
-        var lo = 1.0, hi = p.maxStretch * 1.5
-        if shape(hi).used > 1 + 1e-4 { return nil }
-        for _ in 0..<26 {
-            let mid = (lo + hi) / 2
-            if shape(mid).used > 1 { lo = mid } else { hi = mid }
-        }
-        return (shape(hi).s, hi)
     }
 
     /// Table from a stretch profile: picture position = ∫ r / s du, scaled to end at exactly 1.

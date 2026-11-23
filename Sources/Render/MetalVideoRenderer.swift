@@ -51,6 +51,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var spatialFillPipeline: MTLRenderPipelineState!
     private var spatialFillPipelineEDR: MTLRenderPipelineState!
     private var downsamplePipeline: MTLRenderPipelineState!
+    private var analysisPipeline: MTLRenderPipelineState!
     private var ambientPipeline: MTLRenderPipelineState!
 
     /// A decoded frame with what is known about it when it arrives.
@@ -64,6 +65,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private struct Config: Equatable {
         var scaling: ScalingMode = .fit
         var spatialFill: SpatialFillMode = .off
+        var spatialFillStyle: SpatialFillStyle = .balanced
+        var spatialFillHUD = true
         var upscaler: Upscaler = .metalFX
         var maxUpscaler: Upscaler = .videoToolbox
         var deband = true
@@ -120,6 +123,10 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var rendered = 0
     private var presentedCallback: ((UInt32, CFTimeInterval, CFTimeInterval) -> Void)?
     private var captureRequest: CaptureRequest?
+    // Smart Spatial Fill: the tracker runs on `analysisQueue` from a small luma copy of each frame; the present
+    // pass uses the latest mapping it produced (at most a frame or two old; the table moves slowly anyway).
+    private var smartMapping: (mapping: SpatialFillMapping, expansion: Double)?
+    private var smartStatus = "-"
 
     private func read<T>(_ key: KeyPath<Config, T>) -> T { lock.lock(); defer { lock.unlock() }; return config[keyPath: key] }
     private func write<T>(_ key: WritableKeyPath<Config, T>, _ value: T) { lock.lock(); config[keyPath: key] = value; lock.unlock() }
@@ -128,6 +135,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     var scaling: ScalingMode { get { read(\.scaling) } set { write(\.scaling, newValue) } }
     /// Experimental: when the drawable is wider than the picture, fill it with the warp instead of `scaling`.
     var spatialFill: SpatialFillMode { get { read(\.spatialFill) } set { write(\.spatialFill, newValue) } }
+    /// Smart Spatial Fill: the style preset, and whether the HUD is kept at its true shape.
+    var spatialFillStyle: SpatialFillStyle { get { read(\.spatialFillStyle) } set { write(\.spatialFillStyle, newValue) } }
+    var spatialFillHUD: Bool { get { read(\.spatialFillHUD) } set { write(\.spatialFillHUD, newValue) } }
     var upscaler: Upscaler { get { read(\.upscaler) } set { write(\.upscaler, newValue) } }
     /// A ceiling on the upscaler (off < metalFX < videoToolbox): what runs is the lower of `upscaler` and this.
     var maxUpscaler: Upscaler { get { read(\.maxUpscaler) } set { write(\.maxUpscaler, newValue) } }
@@ -175,6 +185,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     // MARK: Read-outs (any thread)
     /// Human-readable description of the upscaling chain that ran for the last frame (for the stats overlay).
     var upscaleStatus: String { lock.lock(); defer { lock.unlock() }; return status }
+    /// Smart Spatial Fill's state for the stats overlay: analysis time, HUD boxes, cuts.
+    var spatialFillStatus: String { lock.lock(); defer { lock.unlock() }; return smartStatus }
     var timingSummary: String { timing.current }
     /// Average GPU time per frame (ms) over the last reporting window of `FrameTiming`; nil until one has closed.
     var recentGPUMs: Double? { timing.recentGPU }
@@ -276,6 +288,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         // The quarter-size source of the bars stays 8-bit: it is only ever read through two blurs.
         downsamplePipeline = try pipeline("downsample_fragment", .bgra8Unorm)
         ambientPipeline = try pipeline("ambient_fragment", .rgba16Float, blend: true)
+        analysisPipeline = try pipeline("spatial_fill_analysis_fragment", .r8Unorm)
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -515,7 +528,26 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         var cw = dw, ch = dh
         // Spatial Fill only does anything on a drawable wider than the picture; otherwise the Scaling setting holds.
         let expansion = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
-        let warp: PanoramicWarp? = config.spatialFill == .panoramic && expansion > 1.001 ? PanoramicWarp(expansion: expansion) : nil
+        let fills = config.spatialFill != .off && expansion > 1.001
+        var warp: SpatialFillMapping?
+        var warpLabel = ""
+        if fills {
+            if config.spatialFill == .smart {
+                lock.lock(); let latest = smartMapping; let st = smartStatus; lock.unlock()
+                if let latest, abs(latest.expansion - expansion) < 1e-3 {
+                    warp = latest.mapping
+                    warpLabel = String(format: "spatial fill smart ×%.2f, %@", expansion, st)
+                } else {
+                    // Until the first analysis of this layout: the fixed curve.
+                    warp = SpatialFillMapping(lut: PanoramicWarp(expansion: expansion).lut)
+                    warpLabel = String(format: "spatial fill smart ×%.2f (starting)", expansion)
+                }
+            } else {
+                let pano = PanoramicWarp(expansion: expansion)
+                warp = SpatialFillMapping(lut: pano.lut)
+                warpLabel = String(format: "spatial fill ×%.2f (centre ×%.2f, edge ×%.2f)", pano.expansion, pano.centreStretch, pano.edgeStretch)
+            }
+        }
         if warp != nil {
             // Upscale to the picture's undistorted size at the drawable's height: the warp then reads it at
             // about one texel per pixel in the middle and magnifies it towards the sides.
@@ -534,6 +566,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         if let f = frame {
             vtActive = convert(f, cmd, targetWidth: outW, targetHeight: outH, upscaler: upscaler, chromaUpsampling: config.chromaUpsampling)
             if let request = takeCaptureRequest(), let rgb = rgbTexture { capture(rgb, cmd, request, upscaled: vtActive) }
+            if fills, config.spatialFill == .smart, let rgb = rgbTexture {
+                analyse(rgb, cmd, at: tickTime, expansion: expansion, style: config.spatialFillStyle, hud: config.spatialFillHUD)
+            }
         }
         guard let rgb = rgbTexture, let drawable = nextDrawable() else {
             // No drawable to show it on, but the picture is converted: keep it, a redraw may want it.
@@ -563,7 +598,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             if lobe > 0 { parts.append("sharpen \(config.sharpness)" + (config.sharpenScale < 1 ? String(format: " ×%.2f", max(config.sharpenScale, 0)) : "")) }
             if config.deband { parts.append("deband" + (config.debandBoost > 1 ? String(format: " ×%.2f", min(config.debandBoost, 2)) : "")) }
             if wantAmbient { parts.append("ambient bars") }
-            if let warp { parts.append(String(format: "spatial fill ×%.2f (centre ×%.2f, edge ×%.2f)", warp.expansion, warp.centreStretch, warp.edgeStretch)) }
+            if warp != nil { parts.append(warpLabel) }
             if edrDrawable && config.edr != .off { parts.append(String(format: "EDR ×%.1f (headroom %.1f)", peak, headroom)) }
             label = parts.joined(separator: ", ")
             frameSeed = Float((frameCount &* 37) % 1024)
@@ -591,7 +626,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return false }
         if let warp {
             enc.setRenderPipelineState(edrDrawable ? spatialFillPipelineEDR : spatialFillPipeline)
-            var table = SpatialFillWarpBuffer(lut: warp.lut)
+            var table = SpatialFillWarpBuffer(mapping: warp)
             enc.setFragmentBytes(&table.bytes, length: table.bytes.count, index: 1)
         } else {
             enc.setRenderPipelineState(edrDrawable ? presentPipelineEDR : presentPipeline)
@@ -653,6 +688,78 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             bytes = [UInt8](repeating: 0, count: size)
             floats.withUnsafeBytes { raw in bytes.withUnsafeMutableBytes { $0.copyMemory(from: raw) } }
         }
+    }
+
+    private let analysisQueue = DispatchQueue(label: "app.igreenlight.spatialfill", qos: .userInitiated)
+    private var analysisTexture: MTLTexture?
+    private var analysisBuffer: MTLBuffer?
+    /// Analysis queued or running: a new frame is skipped instead of piling up behind it. Guarded by `lock`.
+    private var analysisBusy = false
+    /// Only touched on `analysisQueue`.
+    private var tracker: SpatialFillTracker?
+    private var trackerKey: (SpatialFillStyle, Bool)?
+    private var analysisMs: Double = 0
+
+    /// Smart Spatial Fill: draws the frame's luma at 256 px wide, copies it to the CPU and hands it to the
+    /// tracker on `analysisQueue`. Render queue, with `renderLock` held.
+    private func analyse(_ rgb: MTLTexture, _ cmd: MTLCommandBuffer, at time: CFTimeInterval, expansion: Double,
+                         style: SpatialFillStyle, hud: Bool) {
+        lock.lock()
+        if analysisBusy { lock.unlock(); return }
+        analysisBusy = true
+        lock.unlock()
+        let (aw, ah) = LumaImage.analysisSize(sourceWidth: rgb.width, sourceHeight: rgb.height)
+        if analysisTexture?.width != aw || analysisTexture?.height != ah {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: aw, height: ah, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            d.storageMode = .private
+            analysisTexture = device.makeTexture(descriptor: d)
+            analysisBuffer = device.makeBuffer(length: aw * ah, options: .storageModeShared)
+        }
+        guard let target = analysisTexture, let buffer = analysisBuffer else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        let rpd = MTLRenderPassDescriptor()
+        rpd.colorAttachments[0].texture = target
+        rpd.colorAttachments[0].loadAction = .dontCare
+        rpd.colorAttachments[0].storeAction = .store
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        enc.setRenderPipelineState(analysisPipeline)
+        enc.setFragmentTexture(rgb, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        guard let blit = cmd.makeBlitCommandEncoder() else { lock.lock(); analysisBusy = false; lock.unlock(); return }
+        blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: aw, height: ah, depth: 1), to: buffer, destinationOffset: 0,
+                  destinationBytesPerRow: aw, destinationBytesPerImage: aw * ah)
+        blit.endEncoding()
+        cmd.addCompletedHandler { [weak self] _ in
+            // Copied out at once: the next frame's analysis may write the buffer again.
+            let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: aw * ah)
+            let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(bytes[$0]) / 255 })
+            self?.analysisQueue.async { self?.track(luma, at: time, expansion: expansion, style: style, hud: hud) }
+        }
+    }
+
+    /// Analysis queue.
+    private func track(_ luma: LumaImage, at time: CFTimeInterval, expansion: Double, style: SpatialFillStyle, hud: Bool) {
+        let start = CACurrentMediaTime()
+        if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud }) ?? true {
+            tracker = SpatialFillTracker(params: style.params, hud: hud)
+            trackerKey = (style, hud)
+        }
+        guard let tracker else { return }
+        tracker.update(luma: luma, at: time, expansion: expansion)
+        let ms = (CACurrentMediaTime() - start) * 1000
+        analysisMs = analysisMs == 0 ? ms : analysisMs * 0.95 + ms * 0.05
+        let boxes = tracker.hud?.boxes.count ?? 0
+        let text = String(format: "analysis %.2f ms, HUD %@, %d cuts", analysisMs,
+                          hud ? (boxes > 0 ? "\(boxes) boxes" : "none found") : "off", tracker.cuts)
+        let mapping = tracker.mapping
+        lock.lock()
+        smartMapping = (mapping, expansion)
+        smartStatus = text
+        analysisBusy = false
+        lock.unlock()
+        // The next frame is drawn with it: the stream keeps sending frames, so no redraw of its own is needed.
     }
 
     private struct CaptureRequest {

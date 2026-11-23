@@ -87,6 +87,21 @@ fragment float4 i420_fragment(VOut in [[stage_in]],
     return float4(saturate(p.matrix * ycc), 1.0);
 }
 
+// Spatial Fill analysis: the frame's luma at 256 px wide (`SpatialFillEngine.swift`), a box filter over the
+// footprint of each output pixel from a 4 × 4 grid of bilinear taps.
+fragment float4 spatial_fill_analysis_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 foot = float2(1.0 / 256.0, 1.0 / (256.0 * float(tex.get_height()) / float(tex.get_width())));
+    float sum = 0.0;
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            float2 o = (float2(i, j) + 0.5) / 4.0 - 0.5;
+            sum += dot(tex.sample(s, in.uv + o * foot).rgb, float3(0.2126, 0.7152, 0.0722));
+        }
+    }
+    return float4(sum / 16.0, 0, 0, 1);
+}
+
 // Quarter-size box downsample (four bilinear taps cover a 4×4 block). First step of the ambient chain.
 fragment float4 downsample_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);

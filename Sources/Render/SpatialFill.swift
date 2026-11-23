@@ -16,12 +16,13 @@ import UniformTypeIdentifiers
 
 /// What Spatial Fill does when the screen is wider than the picture.
 enum SpatialFillMode: String, CaseIterable, Identifiable, Codable {
-    case off, panoramic
+    case off, panoramic, smart
     var id: String { rawValue }
     var label: String {
         switch self {
         case .off: "Off (use the Scaling setting)"
         case .panoramic: "Panoramic (fixed warp)"
+        case .smart: "Smart (follows the picture)"
         }
     }
 }

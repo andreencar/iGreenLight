@@ -172,8 +172,14 @@ struct SettingsView: View {
 
                 XboxSection(title: "Experimental: Spatial Fill") {
                     XboxChoiceRow(id: "set-spatialfill", title: "Spatial Fill",
-                                  detail: "On a screen wider than the picture (21:9, 32:9, a wide window), fills the whole width instead of showing bars: the middle keeps close to its true shape and the sides are stretched more. Panoramic is a fixed curve that ignores what is on screen; a content-aware version that keeps the HUD intact is in progress. Takes the place of the Scaling setting while it applies.",
+                                  detail: "On a screen wider than the picture (21:9, 32:9, a wide window), fills the whole width instead of showing bars: the middle keeps its true shape and the sides are stretched more. Smart follows the picture: it puts the stretch where there's little detail, keeps it still while the camera moves, cross-fades at scene cuts, and finds the HUD and keeps it at its true shape at the screen edges. Panoramic is a fixed curve. Takes the place of the Scaling setting while it applies.",
                                   options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
+                    XboxChoiceRow(id: "set-spatialfill-style", title: "Smart style",
+                                  detail: "Strong keeps more of the middle at its true shape and stretches the sides harder; Gentle spreads the stretch more evenly. At 32:9 the middle can only keep its shape in a narrower band.",
+                                  options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
+                    XboxToggleRow(id: "set-spatialfill-hud", title: "Keep the HUD's shape (Smart)",
+                                  detail: "Finds the HUD (what stays put with sharp edges while the game world moves) and keeps it at its true shape at the screen edges; the stretch moves inwards while it's on screen. It needs the picture to move to tell a HUD from scenery.",
+                                  isOn: $settings.spatialFillHUD)
                     XboxToggleRow(id: "set-spatialfillcapture", title: "Test-frame capture in the stream menu",
                                   detail: "Adds \"Capture test frame\" to the stream menu. It saves the next decoded frame as a PNG, the material the Spatial Fill comparison harness (scripts/spatial-fill) renders at 21:9 and 32:9.",
                                   isOn: $settings.spatialFillCapture)

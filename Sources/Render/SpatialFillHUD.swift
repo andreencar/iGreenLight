@@ -50,27 +50,26 @@ final class SpatialFillHUD {
         previous = nil; boxes = []
     }
 
-    /// One analysed frame, `dt` seconds after the last. Returns the current boxes.
+    /// One analysed frame, `dt` seconds after the last. `gradient`: its `sobelMagnitude()` if already computed.
+    /// Returns the current boxes.
     @discardableResult
-    func update(_ luma: LumaImage, dt: Double) -> [HUDBox] {
+    func update(_ luma: LumaImage, dt: Double, gradient: [Float]? = nil) -> [HUDBox] {
         defer { previous = luma }
         guard let prev = previous, prev.width == luma.width, prev.height == luma.height, dt > 0 else { return boxes }
         let p = params, w = luma.width, h = luma.height
+        let sobel = gradient ?? luma.sobelMagnitude()
         var change = [Float](repeating: 0, count: p.cols * p.rows), edges = change, counts = change
         var frameChange: Float = 0
-        for y in 0..<h {
-            let cy = min(y * p.rows / h, p.rows - 1)
-            for x in 0..<w {
-                let cx = min(x * p.cols / w, p.cols - 1), c = cy * p.cols + cx
-                let d = abs(luma[x, y] - prev[x, y])
-                change[c] += d; frameChange += d; counts[c] += 1
-                if x > 0, x < w - 1, y > 0, y < h - 1 {
-                    let gx = (luma[x + 1, y - 1] + 2 * luma[x + 1, y] + luma[x + 1, y + 1]) - (luma[x - 1, y - 1] + 2 * luma[x - 1, y] + luma[x - 1, y + 1])
-                    let gy = (luma[x - 1, y + 1] + 2 * luma[x, y + 1] + luma[x + 1, y + 1]) - (luma[x - 1, y - 1] + 2 * luma[x, y - 1] + luma[x + 1, y - 1])
-                    edges[c] += (gx * gx + gy * gy).squareRoot()
+        let colOf = (0..<w).map { min($0 * p.cols / w, p.cols - 1) }
+        luma.pixels.withUnsafeBufferPointer { a in prev.pixels.withUnsafeBufferPointer { b in sobel.withUnsafeBufferPointer { g in
+            for y in 0..<h {
+                let base = min(y * p.rows / h, p.rows - 1) * p.cols, row = y * w
+                for x in 0..<w {
+                    let c = base + colOf[x], d = abs(a[row + x] - b[row + x])
+                    change[c] += d; frameChange += d; counts[c] += 1; edges[c] += g[row + x]
                 }
             }
-        }
+        } } }
         frameChange /= Float(w * h)
         // Evidence only while the picture moves.
         if frameChange > p.frameMotion {

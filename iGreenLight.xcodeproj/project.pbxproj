@@ -95,6 +95,7 @@
 		B687259BDCFC4567C339C416 /* RenderQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029018A51C2A61308A652F09 /* RenderQualityTests.swift */; };
 		B6D0D07336BD67A6CB7EA635 /* WebRTCClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C1A5AC30532D33BB5E6A29 /* WebRTCClient.swift */; };
 		B8FD69AB51B51AE5F45B3766 /* SessionAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 217AD6E1F003FE301269578C /* SessionAPI.swift */; };
+		BCD6F26E537464D04AAF09D1 /* SpatialFillGPUTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A168D906B5420662D9A5E250 /* SpatialFillGPUTests.swift */; };
 		BCF8C13EDB5883635526B04E /* FrameInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D18FE33219AFBC60745DA90E /* FrameInspector.swift */; };
 		BD2BBC6FDEA392E64ABC9DB6 /* Channels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3131402ED84A6C958FAEE8E0 /* Channels.swift */; };
 		BD3B1EB8EBFA4249003A58C8 /* SDPAndBitstreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8289D75E1A72175065AA1E /* SDPAndBitstreamTests.swift */; };
@@ -235,6 +236,7 @@
 		9D64985A4D6C05D3983A0F75 /* StreamSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamSession.swift; sourceTree = "<group>"; };
 		9E94610E55194968A267DEE6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9EDCEF4D1493B49AEE542F22 /* iGreenLightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iGreenLightApp.swift; sourceTree = "<group>"; };
+		A168D906B5420662D9A5E250 /* SpatialFillGPUTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillGPUTests.swift; sourceTree = "<group>"; };
 		A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillHUDTests.swift; sourceTree = "<group>"; };
 		A32CEDC8F31445B4712FCFC4 /* InputPacket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputPacket.swift; sourceTree = "<group>"; };
 		A3C1A5AC30532D33BB5E6A29 /* WebRTCClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRTCClient.swift; sourceTree = "<group>"; };
@@ -322,6 +324,7 @@
 				5B8289D75E1A72175065AA1E /* SDPAndBitstreamTests.swift */,
 				FCF22C7C16135E50FB5A4D03 /* ShaderTests.swift */,
 				5FF3660C6D1DBCD706461271 /* SpatialFillEngineTests.swift */,
+				A168D906B5420662D9A5E250 /* SpatialFillGPUTests.swift */,
 				A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */,
 				7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */,
 				5F340549B30363A8F487A335 /* SpatialFillTrackerTests.swift */,
@@ -713,6 +716,7 @@
 				BD3B1EB8EBFA4249003A58C8 /* SDPAndBitstreamTests.swift in Sources */,
 				70244E3DCE423DBE89D33CEF /* ShaderTests.swift in Sources */,
 				E286DDDDD7B1944044E6C693 /* SpatialFillEngineTests.swift in Sources */,
+				BCD6F26E537464D04AAF09D1 /* SpatialFillGPUTests.swift in Sources */,
 				EE701F36C2527364416BB541 /* SpatialFillHUDTests.swift in Sources */,
 				DC48A7AD70F8D85ABD742904 /* SpatialFillTests.swift in Sources */,
 				15CD441DB4BF5BC17DC99CC2 /* SpatialFillTrackerTests.swift in Sources */,

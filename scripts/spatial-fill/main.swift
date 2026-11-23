@@ -138,7 +138,7 @@ Stretch is horizontal over vertical scale: 1 is the picture's true shape. "Centr
 """)
 let sections: [(String, (Report) throws -> Void)] = [
     ("m0", runBaselines), ("m1", runStills), ("m2", runTemporal), ("m3", runHUD), ("m4", runSeams),
-    ("m6", runVideo), ("m7", runGating),
+    ("m5", runPerformance), ("m6", runVideo), ("m7", runGating),
 ]
 for (name, run) in sections where wants(name) {
     print("section \(name)")

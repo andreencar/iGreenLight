@@ -183,6 +183,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("frameTimingFeedback") var frameTimingFeedback = false
     // Spatial Fill (`SpatialFill.swift`): fill a screen wider than the picture with a warp instead of bars.
     @AppStorage("spatialFill") var spatialFill: SpatialFillMode = .off
+    /// Smart Spatial Fill: how the stretch is shared between the middle and the sides, and HUD protection.
+    @AppStorage("spatialFillStyle") var spatialFillStyle: SpatialFillStyle = .balanced
+    @AppStorage("spatialFillHUD") var spatialFillHUD = true
     /// Adds "Capture test frame" to the stream menu, for the Spatial Fill comparison harness.
     @AppStorage("spatialFillCapture") var spatialFillCapture = false
 
@@ -201,7 +204,7 @@ final class AppSettings: ObservableObject {
          "request1610": request1610, "reportedDisplaySize": reportedDisplaySize.rawValue, "upscaler": upscaler.rawValue, "deband": deband, "sharpness": sharpness, "ambientBars": ambientBars, "edrExpansion": edrExpansion.rawValue, "holdResolution": holdResolution, "framePacing": framePacing,
          "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
-         "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue,
+         "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue, "spatialFillStyle": spatialFillStyle.rawValue, "spatialFillHUD": spatialFillHUD,
          "consoleAddressCandidate": consoleAddressCandidate]
     }
 

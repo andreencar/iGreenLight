@@ -31,7 +31,7 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 | M2 | Temporal smoothing, scene-cut detection, cross-fade at cuts | **done** (offline) |
 | M3 | HUD detection and protection: HUD keeps its true shape, anchored to the screen edge | **done** (offline) |
 | M4 | Seam-insertion index map as a second operator, A/B tested | **done: dropped** (measured) |
-| M5 | Solver on the render path in real time (< 2 ms GPU at 32:9) | |
+| M5 | Smart mode in the app: GPU analysis, tracker off the render thread, < 2 ms GPU at 32:9 | **done** (measured; not yet on a live stream) |
 | M6–M7 | Gating (menus, letterboxed cinematics), per-game presets, polish | |
 
 ### M0: what is there
@@ -133,6 +133,24 @@ Measured at 21:9, Balanced: edge distortion −32 % on the 20 stills, but the ma
 pan (1.2 px on a walking subject), row by row, against 0.00 for the tracked table alone. That shimmer is what
 seams recomputed per frame do. Keeping them still across frames needs the graph-cut seams over the video
 volume of Rubinstein et al., far beyond a per-frame budget. **Dropped**; nothing of it is in the app.
+
+### M5: Smart mode in the app
+
+Settings → Experimental: Spatial Fill → **Smart (follows the picture)**, with **Smart style** and **Keep the
+HUD's shape**; the stream menu has the same rows.
+
+- `spatial_fill_analysis_fragment` draws each new frame's luma at 256 px wide (a 4 × 4 grid of bilinear
+  taps per pixel, matched against the CPU's box filter in `SpatialFillGPUTests`), and a blit copies it into a
+  shared buffer in the same command buffer.
+- When the GPU is done, the tracker runs on its own serial queue (`app.igreenlight.spatialfill`). A frame that
+  arrives while the last one is still being analysed is skipped. The present pass uses the latest mapping,
+  usually one frame old; until the first analysis of a layout it uses the Panoramic curve.
+- The stats overlay shows the analysis time, HUD boxes and cuts.
+
+Cost on this Mac: the analysis and warped present passes take 0.69 ms GPU at 32:9 (5120×1440, sharpening and
+debanding on, HUD table in use; `SpatialFillGPUTests`); the tracker 0.56 ms CPU per frame (harness `m5`).
+Getting there needed the geometry (middle band, ramps, narrowing), which doesn't depend on the picture, to be
+cached per layout and style: each frame then solves only the content's say, a single bisection.
 
 ## Known limits
 
