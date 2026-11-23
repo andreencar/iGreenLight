@@ -476,15 +476,18 @@ private final class Presented: @unchecked Sendable {
 
     /// Smart Spatial Fill on the live path: frames arrive from another thread at 60 fps into a drawable wider than
     /// the picture; the analysis runs alongside, nothing is dropped, and the HUD is found.
-    @Test(arguments: [SpatialFillMode.smart, .smartAlt]) func smartSpatialFillRunsOnLiveFrames(mode: SpatialFillMode) async throws {
+    /// `tall`: a 16:10 drawable, so the fill is vertical.
+    @Test(arguments: [(SpatialFillMode.smart, false), (.smartAlt, false), (.smart, true), (.smartAlt, true)])
+    func smartSpatialFillRunsOnLiveFrames(mode: SpatialFillMode, tall: Bool) async throws {
         let renderer = try MetalVideoRenderer()
         renderer.spatialFill = mode
         renderer.upscaler = .off
-        let v = MTKView(frame: CGRect(x: 0, y: 0, width: 960, height: 300))
+        let size = tall ? CGSize(width: 480, height: 300) : CGSize(width: 960, height: 300)   // 16:10, or 3.2:1 (wider than 32:9)
+        let v = MTKView(frame: CGRect(origin: .zero, size: size))
         renderer.configure(v)
         v.isPaused = true
         v.enableSetNeedsDisplay = false
-        v.drawableSize = CGSize(width: 960, height: 300)   // 3.2:1, wider than 32:9
+        v.drawableSize = size
         v.draw()
         let frames = try (0..<240).map { try movingFrame($0) }
         let start = CACurrentMediaTime()
@@ -499,10 +502,11 @@ private final class Presented: @unchecked Sendable {
         #expect(renderer.framesRendered >= 236, "\(renderer.framesRendered) of 240 drawn")
         let status = renderer.spatialFillStatus
         #expect(status.contains("analysis"), "\(status)")
+        // The panel sits at the top left: a side edge when filling the width, the top edge when filling the height.
         #expect(status.contains("1 boxes"), "the HUD panel: \(status)")
-        #expect(renderer.upscaleStatus.contains(mode == .smart ? "spatial fill smart ×" : "spatial fill smart (alt analysis) ×")
-                && !renderer.upscaleStatus.contains("starting"), "\(renderer.upscaleStatus)")
-        print("live path (\(mode)): \(renderer.framesRendered) of 240 frames drawn; \(status); \(renderer.timingSummary)")
+        let name = (mode == .smart ? "spatial fill smart" : "spatial fill smart (alt analysis)") + (tall ? " vertical ×" : " ×")
+        #expect(renderer.upscaleStatus.contains(name) && !renderer.upscaleStatus.contains("starting"), "\(renderer.upscaleStatus)")
+        print("live path (\(mode)\(tall ? ", vertical" : "")): \(renderer.framesRendered) of 240 frames drawn; \(status); \(renderer.timingSummary)")
         _ = v
     }
 

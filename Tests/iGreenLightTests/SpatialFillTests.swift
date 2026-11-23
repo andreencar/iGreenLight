@@ -53,11 +53,12 @@ import Testing
 
     /// Renders a 256×144 source whose grey level is its column through `present_spatial_fill_fragment` into a
     /// 512×144 (32:9) screen with `mapping`, and the CPU reference with the same mapping.
-    func renderBoth(_ mapping: (Double) -> SpatialFillMapping) throws -> (gpu: [UInt8], cpu: RGBAImage, width: Int, height: Int) {
+    /// `vertical`: the source's grey level is its row instead, and the screen (256×168, 16:10.5) is taller than it.
+    func renderBoth(vertical: Bool = false, _ mapping: (Double) -> SpatialFillMapping) throws -> (gpu: [UInt8], cpu: RGBAImage, width: Int, height: Int) {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let lib = try device.makeDefaultLibrary(bundle: .main)
         let queue = try #require(device.makeCommandQueue())
-        let sw = 256, sh = 144, dw = 512, dh = 144
+        let sw = 256, sh = 144, dw = vertical ? 256 : 512, dh = vertical ? 168 : 144
         func texture(_ w: Int, _ h: Int) throws -> MTLTexture {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
             d.usage = [.renderTarget, .shaderRead]
@@ -66,8 +67,9 @@ import Testing
         }
         let source = try texture(sw, sh), out = try texture(dw, dh)
         var px = [UInt8](repeating: 255, count: sw * sh * 4)
+        func level(_ x: Int, _ y: Int) -> UInt8 { vertical ? UInt8(y * 255 / (sh - 1)) : UInt8(x) }   // grey = source column (row)
         for y in 0..<sh { for x in 0..<sw {
-            let g = UInt8(x)   // grey = source column
+            let g = level(x, y)
             let i = (y * sw + x) * 4
             px[i] = g; px[i + 1] = g; px[i + 2] = g
         } }
@@ -79,7 +81,8 @@ import Testing
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
         let state = try device.makeRenderPipelineState(descriptor: d)
 
-        let r = SpatialFillLUT.expansion(sourceAspect: Double(sw) / Double(sh), screenAspect: Double(dw) / Double(dh))
+        let r = vertical ? SpatialFillLUT.verticalExpansion(sourceAspect: Double(sw) / Double(sh), screenAspect: Double(dw) / Double(dh))
+            : SpatialFillLUT.expansion(sourceAspect: Double(sw) / Double(sh), screenAspect: Double(dw) / Double(dh))
         let m = mapping(r)
         var table = MetalVideoRenderer.SpatialFillWarpBuffer(mapping: m)
         var params: [SIMD4<Float>] = [SIMD4(1, 1, 0, 0), .zero, SIMD4(1, 0.5, 0, 0), .zero, .zero]   // identity uv, no deband/EDR/ambient/sharpen
@@ -104,7 +107,7 @@ import Testing
         var bytes = [UInt8](repeating: 0, count: dw * dh * 4)
         out.getBytes(&bytes, bytesPerRow: dw * 4, from: MTLRegionMake2D(0, 0, dw, dh), mipmapLevel: 0)
         var reference = RGBAImage(width: sw, height: sh)
-        for y in 0..<sh { for x in 0..<sw { reference.set(x, y, SIMD4(Double(x), Double(x), Double(x), 255)) } }
+        for y in 0..<sh { for x in 0..<sw { let g = Double(level(x, y)); reference.set(x, y, SIMD4(g, g, g, 255)) } }
         let expected = SpatialFillReference.render(reference, width: dw, height: dh, baseline: .smart, mapping: m)
         return (bytes, expected, dw, dh)
     }
@@ -123,6 +126,35 @@ import Testing
     @Test func shaderFollowsTheReferenceMapping() throws {
         let o = try renderBoth { SpatialFillMapping(lut: PanoramicWarp(expansion: $0).lut) }
         compareRow(o, o.height / 2)
+    }
+
+    /// Vertical fill: the tables map the screen's height, the HUD weights go across its width.
+    @Test func shaderFillsTheHeightOfATallerScreen() throws {
+        let o = try renderBoth(vertical: true) { r in
+            let main = SpatialFillWarpBuilder.lut(importance: .flat(bins: 128), expansion: r, params: SpatialFillParams())
+            let hud = SpatialFillWarpBuilder.lut(importance: .flat(bins: 128), expansion: r, params: SpatialFillParams(), leftRigid: 0.2, rightRigid: 0.2)
+            var rows = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
+            for i in 0..<20 { rows[i] = 1 }
+            return SpatialFillMapping(lut: main, hudLUT: hud, rows: rows, vertical: true)
+        }
+        for x in [10, 128, 240] {   // down a column: compare with the reference
+            for y in 0..<o.height {
+                let gpu = Int(o.gpu[(y * o.width + x) * 4 + 1]), cpu = Int(o.cpu.pixels[(y * o.width + x) * 4 + 1])
+                if cpu == 0 || cpu == 255 { continue }
+                #expect(abs(gpu - cpu) <= 1, "column \(x) row \(y): GPU \(gpu), reference \(cpu)")
+            }
+        }
+        // The whole height is picture: no bars.
+        #expect(o.gpu[(1 * o.width + 128) * 4 + 1] < 20 && o.gpu[((o.height - 2) * o.width + 128) * 4 + 1] > 235)
+    }
+
+    @Test func transposingTurnsRowsIntoColumns() {
+        var l = LumaImage(width: 3, height: 2)
+        l.pixels = [1, 2, 3, 4, 5, 6]
+        let t = l.transposed()
+        #expect(t.width == 2 && t.height == 3 && t.pixels == [1, 4, 2, 5, 3, 6])
+        let cells: [SpatialFillCellFeature] = (0..<6).map { SIMD3(Float($0), 0, 0) }
+        #expect(SpatialFillAltAnalysis.transposed(cells, cols: 3, rows: 2).map { Int($0.x) } == [0, 3, 1, 4, 2, 5])
     }
 
     /// The same with a HUD table blended in by row: full weight at the top, none in the middle, half lower down.

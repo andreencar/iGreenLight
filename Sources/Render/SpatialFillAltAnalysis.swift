@@ -24,6 +24,14 @@ enum SpatialFillAltAnalysis {
 
     static func grid(width: Int, height: Int) -> (cols: Int, rows: Int) { (max(width / cellSize, 1), max(height / cellSize, 1)) }
 
+    /// The features of a `cols` × `rows` grid as those of the picture turned on its side (rows × cols), to go
+    /// with `LumaImage.transposed()` for vertical fill.
+    static func transposed(_ cells: [SpatialFillCellFeature], cols: Int, rows: Int) -> [SpatialFillCellFeature] {
+        var out = cells
+        for y in 0..<rows { for x in 0..<cols { out[x * rows + y] = cells[y * cols + x] } }
+        return out
+    }
+
     /// The downscale of an RGB picture to `width` × `height` (`compress`: x / (1 + x) after the luma, as for an RGB
     /// source; off mirrors reading a luma plane, which is what a video stream gives).
     static func downscale(_ img: RGBAImage, width w: Int, height h: Int, compress: Bool) -> LumaImage {

@@ -1,6 +1,6 @@
 # Spatial Fill (experimental)
 
-Goal: on a screen wider than the stream (21:9, 32:9, a wide window), fill the whole width instead of showing
+Goal: on a screen wider than the stream (21:9, 32:9, a wide window), or a little taller (16:10, 4:3), fill it instead of showing
 bars, keeping the middle of the picture close to its true shape, keeping HUD elements rigid and readable, and
 without any wobble from frame to frame.
 
@@ -175,6 +175,18 @@ false HUD on real streams.
 
 Also from this comparison: the cut detector's "much larger spike" rule now starts at 0.06 (was 0.08), which
 missed a cut between similar-coloured scenes from larger sources.
+
+### Vertical fill
+
+On a screen a little taller than the picture (a 16:10 laptop needs ×1.11–1.15, a 4:3 iPad ×1.33), Spatial Fill
+fills the height instead: the same warp along the other axis, with the HUD kept at its true shape at the top and
+bottom edges. It applies up to ×1.36 (`SpatialFillLUT.maxVerticalExpansion`); a phone held upright (×3.9) keeps
+Fit, and so does a layout with the picture at the top for the on-screen gamepad.
+
+The analysis image is transposed before it reaches the tracker (and the alternative analysis's cell grid with
+it), so importance, the warp builder, the tracker and HUD detection work unchanged on the picture turned on its
+side; the mapping's `vertical` flag tells the shader and the CPU reference to apply the tables to the height and
+the HUD weights across the width.
 
 ## Known limits
 

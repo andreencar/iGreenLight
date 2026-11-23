@@ -80,13 +80,15 @@ final class SpatialFillHUD {
         defer { previous = luma }
         guard let prev = previous, prev.width == luma.width, prev.height == luma.height, dt > 0 else { return boxes }
         let p = params, w = luma.width, h = luma.height
+        // A picture on its side (vertical fill) gets the grid on its side too, so cells stay about square.
+        let gc = w >= h ? p.cols : p.rows, gr = w >= h ? p.rows : p.cols
         let sobel = gradient ?? luma.sobelMagnitude()
-        var change = [Float](repeating: 0, count: p.cols * p.rows), edges = change, counts = change
+        var change = [Float](repeating: 0, count: gc * gr), edges = change, counts = change
         var frameChange: Float = 0
-        let colOf = (0..<w).map { min($0 * p.cols / w, p.cols - 1) }
+        let colOf = (0..<w).map { min($0 * gc / w, gc - 1) }
         luma.pixels.withUnsafeBufferPointer { a in prev.pixels.withUnsafeBufferPointer { b in sobel.withUnsafeBufferPointer { g in
             for y in 0..<h {
-                let base = min(y * p.rows / h, p.rows - 1) * p.cols, row = y * w
+                let base = min(y * gr / h, gr - 1) * gc, row = y * w
                 for x in 0..<w {
                     let c = base + colOf[x], d = abs(a[row + x] - b[row + x])
                     change[c] += d; frameChange += d; counts[c] += 1; edges[c] += g[row + x]
@@ -94,8 +96,8 @@ final class SpatialFillHUD {
             }
         } } }
         frameChange /= Float(w * h)
-        if cols != p.cols || rows != p.rows {
-            cols = p.cols; rows = p.rows
+        if cols != gc || rows != gr {
+            cols = gc; rows = gr
             confidence = [Double](repeating: 0, count: cols * rows); confirmed = [Bool](repeating: false, count: cols * rows)
         }
         evidence(still: (0..<change.count).map { change[$0] / counts[$0] < p.cellStill },

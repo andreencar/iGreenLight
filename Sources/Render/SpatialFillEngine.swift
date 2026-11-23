@@ -38,6 +38,14 @@ struct LumaImage {
 }
 
 extension LumaImage {
+    /// Rows become columns: vertical fill analyses the picture turned on its side, so the same column machinery
+    /// (importance, warp, HUD at the "side" edges) works along the height.
+    func transposed() -> LumaImage {
+        var out = LumaImage(width: height, height: width)
+        for y in 0..<height { for x in 0..<width { out.pixels[x * height + y] = pixels[y * width + x] } }
+        return out
+    }
+
     /// Sobel gradient magnitude per pixel (0 on the border), computed once per frame and shared by the column
     /// importance and the HUD detector.
     func sobelMagnitude() -> [Float] {

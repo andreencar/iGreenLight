@@ -534,7 +534,12 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let sh = Double(frame.map { Int($0.height) } ?? rgbTexture?.height ?? 1)
         var cw = dw, ch = dh
         // Spatial Fill only does anything on a drawable wider than the picture; otherwise the Scaling setting holds.
-        let expansion = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        // Spatial Fill fills the width of a screen wider than the picture, or the height of one a little taller
+        // (up to `maxVerticalExpansion`, and not with the picture held at the top for the on-screen gamepad).
+        let wider = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let taller = SpatialFillLUT.verticalExpansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let vertical = wider <= 1.001 && taller > 1.001 && taller <= SpatialFillLUT.maxVerticalExpansion && config.pictureAnchorY == 0.5
+        let expansion = vertical ? taller : wider
         let fills = config.spatialFill != .off && expansion > 1.001
         var warp: SpatialFillMapping?
         var warpLabel = ""
@@ -542,24 +547,25 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             if config.spatialFill.isSmart {
                 let name = config.spatialFill == .smartAlt ? "smart (alt analysis)" : "smart"
                 lock.lock(); let latest = smartMapping; let st = smartStatus; lock.unlock()
-                if let latest, abs(latest.expansion - expansion) < 1e-3, latest.mode == config.spatialFill {
+                let axis = vertical ? " vertical" : ""
+                if let latest, abs(latest.expansion - expansion) < 1e-3, latest.mode == config.spatialFill, latest.mapping.vertical == vertical {
                     warp = latest.mapping
-                    warpLabel = String(format: "spatial fill %@ ×%.2f, %@", name, expansion, st)
+                    warpLabel = String(format: "spatial fill %@%@ ×%.2f, %@", name, axis, expansion, st)
                 } else {
                     // Until the first analysis of this layout and mode: the fixed curve.
-                    warp = SpatialFillMapping(lut: PanoramicWarp(expansion: expansion).lut)
-                    warpLabel = String(format: "spatial fill %@ ×%.2f (starting)", name, expansion)
+                    warp = SpatialFillMapping(lut: PanoramicWarp(expansion: expansion).lut, vertical: vertical)
+                    warpLabel = String(format: "spatial fill %@%@ ×%.2f (starting)", name, axis, expansion)
                 }
             } else {
                 let pano = PanoramicWarp(expansion: expansion)
-                warp = SpatialFillMapping(lut: pano.lut)
-                warpLabel = String(format: "spatial fill ×%.2f (centre ×%.2f, edge ×%.2f)", pano.expansion, pano.centreStretch, pano.edgeStretch)
+                warp = SpatialFillMapping(lut: pano.lut, vertical: vertical)
+                warpLabel = String(format: "spatial fill%@ ×%.2f (centre ×%.2f, edge ×%.2f)", vertical ? " vertical" : "", pano.expansion, pano.centreStretch, pano.edgeStretch)
             }
         }
         if warp != nil {
-            // Upscale to the picture's undistorted size at the drawable's height: the warp then reads it at
-            // about one texel per pixel in the middle and magnifies it towards the sides.
-            ch = dh; cw = sw * dh / sh
+            // Upscale to the picture's undistorted size across the filled axis: the warp then reads it at about
+            // one texel per pixel in the middle and magnifies it towards the edges it fills.
+            if vertical { cw = dw; ch = sh * dw / sw } else { ch = dh; cw = sw * dh / sh }
         } else {
             switch config.scaling {
             case .stretch: break
@@ -575,7 +581,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             vtActive = convert(f, cmd, targetWidth: outW, targetHeight: outH, upscaler: upscaler, chromaUpsampling: config.chromaUpsampling)
             if let request = takeCaptureRequest(), let rgb = rgbTexture { capture(rgb, cmd, request, upscaled: vtActive) }
             if fills, config.spatialFill.isSmart, let rgb = rgbTexture {
-                analyse(rgb, lumaPlane: lastLumaPlane, cmd, at: tickTime, expansion: expansion, mode: config.spatialFill,
+                analyse(rgb, lumaPlane: lastLumaPlane, cmd, at: tickTime, expansion: expansion, vertical: vertical, mode: config.spatialFill,
                         style: config.spatialFillStyle, hud: config.spatialFillHUD)
             }
             lastLumaPlane = nil
@@ -691,6 +697,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             var floats = [Float](repeating: 0, count: 4 + 2 * n + SpatialFillMapping.rowCount)
             floats[0] = Float(mapping.lut.nodes.count)
             floats[1] = mapping.hudLUT != nil ? 1 : 0
+            floats[2] = mapping.vertical ? 1 : 0
             for (i, v) in mapping.lut.nodes.prefix(n).enumerated() { floats[4 + i] = v }
             if let h = mapping.hudLUT { for (i, v) in h.nodes.prefix(n).enumerated() { floats[4 + n + i] = v } }
             for (i, v) in mapping.rows.prefix(SpatialFillMapping.rowCount).enumerated() { floats[4 + 2 * n + i] = v }
@@ -707,7 +714,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var analysisBusy = false
     /// Only touched on `analysisQueue`.
     private var tracker: SpatialFillTracker?
-    private var trackerKey: (SpatialFillStyle, Bool, SpatialFillMode)?
+    private var trackerKey: (SpatialFillStyle, Bool, SpatialFillMode, Bool)?
     private var analysisMs: Double = 0
 
     /// The decoded frame's luma plane and how to expand it to 0…1 (black level, scale), from the last `convert`
@@ -721,7 +728,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// picture) with its own pass into a float image and adds the per-cell HUD features. Render queue, with
     /// `renderLock` held.
     private func analyse(_ rgb: MTLTexture, lumaPlane: (texture: MTLTexture, black: Float, scale: Float)?, _ cmd: MTLCommandBuffer,
-                         at time: CFTimeInterval, expansion: Double, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
+                         at time: CFTimeInterval, expansion: Double, vertical: Bool, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
         lock.lock()
         if analysisBusy { lock.unlock(); return }
         analysisBusy = true
@@ -729,7 +736,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         func giveUp() { lock.lock(); analysisBusy = false; lock.unlock() }
         let (aw, ah) = LumaImage.analysisSize(sourceWidth: rgb.width, sourceHeight: rgb.height)
         if mode == .smartAlt {
-            analyseAlt(rgb, lumaPlane: lumaPlane, cmd, width: aw, height: ah, at: time, expansion: expansion, style: style, hud: hud, giveUp: giveUp)
+            analyseAlt(rgb, lumaPlane: lumaPlane, cmd, width: aw, height: ah, at: time, expansion: expansion, vertical: vertical, style: style, hud: hud, giveUp: giveUp)
             return
         }
         if analysisTexture?.width != aw || analysisTexture?.height != ah {
@@ -758,12 +765,12 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // Copied out at once: the next frame's analysis may write the buffer again.
             let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: aw * ah)
             let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(bytes[$0]) / 255 })
-            self?.analysisQueue.async { self?.track(luma, cells: nil, at: time, expansion: expansion, mode: mode, style: style, hud: hud) }
+            self?.analysisQueue.async { self?.track(luma, cells: nil, at: time, expansion: expansion, vertical: vertical, mode: mode, style: style, hud: hud) }
         }
     }
 
     private func analyseAlt(_ rgb: MTLTexture, lumaPlane: (texture: MTLTexture, black: Float, scale: Float)?, _ cmd: MTLCommandBuffer,
-                            width aw: Int, height ah: Int, at time: CFTimeInterval, expansion: Double, style: SpatialFillStyle, hud: Bool,
+                            width aw: Int, height ah: Int, at time: CFTimeInterval, expansion: Double, vertical: Bool, style: SpatialFillStyle, hud: Bool,
                             giveUp: () -> Void) {
         let (cols, rows) = SpatialFillAltAnalysis.grid(width: aw, height: ah)
         if altAnalysisTexture?.width != aw || altAnalysisTexture?.height != ah {
@@ -810,26 +817,33 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(half[$0]) })
             let raw = cells.contents().bindMemory(to: SIMD4<Float>.self, capacity: cols * rows)
             let features = (0..<(cols * rows)).map { SpatialFillCellFeature(raw[$0].x, raw[$0].y, raw[$0].z) }
-            self?.analysisQueue.async { self?.track(luma, cells: features, at: time, expansion: expansion, mode: .smartAlt, style: style, hud: hud) }
+            self?.analysisQueue.async { self?.track(luma, cells: features, at: time, expansion: expansion, vertical: vertical, mode: .smartAlt, style: style, hud: hud) }
         }
     }
 
     /// Analysis queue.
     private func track(_ luma: LumaImage, cells: [SpatialFillCellFeature]?, at time: CFTimeInterval, expansion: Double,
-                       mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
+                       vertical: Bool, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
         let start = CACurrentMediaTime()
-        if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud || $0.2 != mode }) ?? true {
+        if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud || $0.2 != mode || $0.3 != vertical }) ?? true {
             tracker = SpatialFillTracker(params: style.params, hud: hud)
-            trackerKey = (style, hud, mode)
+            trackerKey = (style, hud, mode, vertical)
         }
         guard let tracker else { return }
-        tracker.update(luma: luma, at: time, expansion: expansion, cells: cells)
+        // Vertical fill: the picture on its side, so the tracker's columns are the picture's rows.
+        var cellsIn = cells
+        if vertical, let c = cells {
+            let g = SpatialFillAltAnalysis.grid(width: luma.width, height: luma.height)
+            cellsIn = SpatialFillAltAnalysis.transposed(c, cols: g.cols, rows: g.rows)
+        }
+        tracker.update(luma: vertical ? luma.transposed() : luma, at: time, expansion: expansion, cells: cellsIn)
         let ms = (CACurrentMediaTime() - start) * 1000
         analysisMs = analysisMs == 0 ? ms : analysisMs * 0.95 + ms * 0.05
         let boxes = tracker.hud?.boxes.count ?? 0
         let text = String(format: "analysis %.2f ms, HUD %@, %d cuts", analysisMs,
                           hud ? (boxes > 0 ? "\(boxes) boxes" : "none found") : "off", tracker.cuts)
-        let mapping = tracker.mapping
+        var mapping = tracker.mapping
+        mapping.vertical = vertical
         lock.lock()
         smartMapping = (mapping, expansion, mode)
         smartStatus = text

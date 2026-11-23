@@ -230,7 +230,8 @@ static float3 srgb_to_linear(float3 c) {
 // `SpatialFillLUT.sourceX` does it. A separate entry point rather than a function constant, so the plain pass
 // can still be made with `makeFunction(name:)`.
 struct SpatialFillWarp {
-    float4 info;          // x: node count (2…257), y: 1 = HUD table in use
+    float4 info;          // x: node count (2…257), y: 1 = HUD table in use, z: 1 = vertical (the tables map
+                          // screen height to picture height, the row weights go across the width)
     float nodes[257];     // output x → picture x, never decreasing
     float hudNodes[257];  // the same for the HUD rows (`SpatialFillMapping`)
     float rows[64];       // weight of the HUD table per row band, top to bottom
@@ -257,7 +258,10 @@ static float4 present(VOut in, texture2d<float> tex, texture2d<float> ambientTex
                       constant SpatialFillWarp *warp) {
     constexpr sampler s(filter::linear, address::clamp_to_zero);
     float2 uv = in.uv * p.uv.xy + p.uv.zw;
-    if (warp) uv.x = spatial_fill_x(*warp, uv.x, uv.y);
+    if (warp) {
+        if (warp->info.z > 0.5) uv.y = spatial_fill_x(*warp, uv.y, uv.x);
+        else uv.x = spatial_fill_x(*warp, uv.x, uv.y);
+    }
     bool bar = any(uv < 0.0) || any(uv > 1.0);
     if (bar && p.ambient.x < 0.5) return float4(0, 0, 0, 1);
     float3 c;

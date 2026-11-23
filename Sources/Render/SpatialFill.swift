@@ -41,6 +41,15 @@ struct SpatialFillLUT: Equatable {
         max(screenAspect / max(sourceAspect, 1e-6), 1)
     }
 
+    /// How much taller the screen is than the picture (at least 1), for vertical fill.
+    static func verticalExpansion(sourceAspect: Double, screenAspect: Double) -> Double {
+        max(sourceAspect / max(screenAspect, 1e-6), 1)
+    }
+
+    /// Vertical fill goes up to this: a 16:10 laptop (×1.11–1.15) or a 4:3 tablet (×1.33), not a phone held
+    /// upright (×3.9), where filling the height would distort far too much; that keeps Fit.
+    static let maxVerticalExpansion = 1.36
+
     static var identity: SpatialFillLUT {
         SpatialFillLUT(nodes: (0..<nodeCount).map { Float($0) / Float(nodeCount - 1) })
     }
@@ -67,14 +76,18 @@ struct SpatialFillLUT: Equatable {
 /// What the present pass needs: the table for most of the picture, and in HUD rows a second table that keeps
 /// the HUD at its true shape and anchored to the screen edge, blended in per row band (`rows`, top to bottom).
 /// Blending two monotone tables keeps every row monotone.
+///
+/// `vertical`: the screen is taller than the picture, and the tables map screen height to picture height; the
+/// row weights then go across the width. Everything else is the same with the axes swapped.
 struct SpatialFillMapping: Equatable {
     static let rowCount = 64
     var lut: SpatialFillLUT
     var hudLUT: SpatialFillLUT?
     var rows: [Float] = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
+    var vertical = false
 
-    init(lut: SpatialFillLUT, hudLUT: SpatialFillLUT? = nil, rows: [Float]? = nil) {
-        self.lut = lut; self.hudLUT = hudLUT
+    init(lut: SpatialFillLUT, hudLUT: SpatialFillLUT? = nil, rows: [Float]? = nil, vertical: Bool = false) {
+        self.lut = lut; self.hudLUT = hudLUT; self.vertical = vertical
         if let rows { self.rows = rows }
     }
 
@@ -87,6 +100,7 @@ struct SpatialFillMapping: Equatable {
         return Double(rows[i]) * (1 - f) + Double(rows[i + 1]) * f
     }
 
+    /// Picture position along the filled axis for screen position `u` along it, at `v` across it (both 0…1).
     func sourceX(_ u: Double, _ v: Double) -> Double {
         let a = lut.sourceX(u)
         guard let h = hudLUT else { return a }
@@ -218,14 +232,18 @@ enum SpatialFillReference {
                        params: SpatialFillParams = SpatialFillParams()) -> RGBAImage {
         var out = RGBAImage(width: width, height: height)
         let sw = Double(source.width), sh = Double(source.height), dw = Double(width), dh = Double(height)
-        let r = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let rh = SpatialFillLUT.expansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let rv = SpatialFillLUT.verticalExpansion(sourceAspect: sw / sh, screenAspect: dw / dh)
+        let vertical = rh <= 1.001 && rv > 1.001 && rv <= SpatialFillLUT.maxVerticalExpansion
+        let r = vertical ? rv : rh
         var lut: SpatialFillLUT?
-        if r > 1.001 {
+        if r > 1.001 && (rh > 1.001 || vertical) {
             switch baseline {
             case .panoramic: lut = mapping?.lut ?? given ?? PanoramicWarp(expansion: r).lut
             case .smart:
                 let (aw, ah) = LumaImage.analysisSize(sourceWidth: source.width, sourceHeight: source.height)
-                lut = mapping?.lut ?? given ?? SpatialFillWarpBuilder.lut(for: source.luma(width: aw, height: ah), expansion: r, params: params)
+                let l = source.luma(width: aw, height: ah)
+                lut = mapping?.lut ?? given ?? SpatialFillWarpBuilder.lut(for: vertical ? l.transposed() : l, expansion: r, params: params)
             default: break
             }
         }
@@ -243,9 +261,12 @@ enum SpatialFillReference {
             for x in 0..<width {
                 var u = (Double(x) + 0.5 - ox) / cw
                 if u < 0 || u > 1 || v < 0 || v > 1 { out.set(x, y, SIMD4(0, 0, 0, 255)); continue }
-                if let mapping, lut != nil { u = mapping.sourceX(u, v) }
+                var sv = v
+                if vertical, lut != nil {
+                    sv = mapping.map { $0.sourceX(v, u) } ?? lut!.sourceX(v)
+                } else if let mapping, lut != nil { u = mapping.sourceX(u, v) }
                 else if let lut { u = lut.sourceX(u) }
-                var c = source.sample(u * sw, v * sh)
+                var c = source.sample(u * sw, sv * sh)
                 c[3] = 255
                 out.set(x, y, c)
             }
