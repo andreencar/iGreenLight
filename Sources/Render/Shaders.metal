@@ -254,6 +254,22 @@ static float spatial_fill_x(constant SpatialFillWarp &w, float u, float v) {
     return weight > 0.0 ? mix(x, spatial_fill_lookup(w.hudNodes, w.info.x, u), weight) : x;
 }
 
+// The last step of every present pass: the gamma-encoded colour as the drawable wants it (SDR as it is, or
+// linear with the highlights expanded into the display's headroom).
+static float4 present_output(float3 c, constant PresentParams &p) {
+    if (p.edr.w > 0.5) {
+        float3 lin = srgb_to_linear(c);
+        if (p.edr.x > 1.0) {
+            // Driven by the brightest channel so saturated highlights expand too; t² keeps the onset smooth.
+            float m = max(lin.r, max(lin.g, lin.b));
+            float t = saturate((m - p.edr.y) / (1.0 - p.edr.y));
+            lin *= 1.0 + (p.edr.x - 1.0) * t * t;
+        }
+        return float4(lin, 1.0);
+    }
+    return float4(c, 1.0);
+}
+
 static float4 present(VOut in, texture2d<float> tex, texture2d<float> ambientTex, constant PresentParams &p,
                       constant SpatialFillWarp *warp) {
     constexpr sampler s(filter::linear, address::clamp_to_zero);
@@ -315,17 +331,7 @@ static float4 present(VOut in, texture2d<float> tex, texture2d<float> ambientTex
         c = saturate(c + (hash12(seed + 71.0) - 0.5) * p.deband.w);
     }
 
-    if (p.edr.w > 0.5) {
-        float3 lin = srgb_to_linear(c);
-        if (p.edr.x > 1.0) {
-            // Driven by the brightest channel so saturated highlights expand too; t² keeps the onset smooth.
-            float m = max(lin.r, max(lin.g, lin.b));
-            float t = saturate((m - p.edr.y) / (1.0 - p.edr.y));
-            lin *= 1.0 + (p.edr.x - 1.0) * t * t;
-        }
-        return float4(lin, 1.0);
-    }
-    return float4(c, 1.0);
+    return present_output(c, p);
 }
 
 fragment float4 present_fragment(VOut in [[stage_in]],
@@ -341,4 +347,82 @@ fragment float4 present_spatial_fill_fragment(VOut in [[stage_in]],
                                               constant PresentParams &p [[buffer(0)]],
                                               constant SpatialFillWarp &warp [[buffer(1)]]) {
     return present(in, tex, ambientTex, p, &warp);
+}
+
+// Spatial Fill, generated bars (`SpatialFillGenerated.swift`): a network paints the bars beside a picture that
+// keeps its true shape. Positions along the filled axis are in the picture's extent along it: 0…1 is the picture.
+struct GeneratedBars {
+    float4 layout;    // x: length of a bar, y: what a tile covers, z: 1 = bars above and below, w: the picture's aspect
+    float4 origins;   // x: where tile 0 starts, y: tile 1, z: number of tiles (1 or 2), w: the tiles' size in pixels
+    float4 look;      // x: blur radius per distance from the picture, y: dimming at the outer end, z: coarsest mip level
+};
+
+// The HUD boxes kept out of what the network is given (`GeneratedBarsHUDMask`).
+struct GeneratedBarsHUD {
+    float4 info;      // x: number of boxes, y: 1 = masked in tile 0, z: in tile 1
+    float4 boxes[8];  // x0, y0, x1, y1, share of the picture, already grown
+};
+
+// What the network is given, the tiles one below the other: each pixel the mean of a 4 × 4 grid of bilinear taps
+// over its footprint in the picture, with alpha 1; where its centre is in a bar or in a masked HUD box, zero with
+// alpha 0 (the mask). `SpatialFillGeneratedReference.tiles` is the same on the CPU.
+fragment float4 spatial_fill_tiles_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]],
+                                            constant GeneratedBars &g [[buffer(0)]],
+                                            constant GeneratedBarsHUD &hud [[buffer(1)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float y = in.uv.y * g.origins.z;
+    int k = min(int(y), int(g.origins.z) - 1);
+    float2 t = float2(in.uv.x, y - float(k));
+    bool vertical = g.layout.z > 0.5;
+    float along = vertical ? t.y : t.x, cross = vertical ? t.x : t.y;
+    float pos = (k == 0 ? g.origins.x : g.origins.y) + along * g.layout.y;
+    if (pos < 0.0 || pos > 1.0) return float4(0.0);
+    if ((k == 0 ? hud.info.y : hud.info.z) > 0.5) {
+        float2 at = vertical ? float2(cross, pos) : float2(pos, cross);
+        for (int i = 0; i < min(int(hud.info.x), 8); i++) {
+            if (all(at >= hud.boxes[i].xy) && all(at <= hud.boxes[i].zw)) return float4(0.0);
+        }
+    }
+    float2 foot = float2(g.layout.y, 1.0) / g.origins.w;
+    float3 sum = float3(0.0);
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            float2 o = (float2(i, j) + 0.5) / 4.0 - 0.5;
+            float a = pos + o.x * foot.x, c = cross + o.y * foot.y;
+            sum += tex.sample(s, vertical ? float2(c, a) : float2(a, c)).rgb;
+        }
+    }
+    return float4(sum / 16.0, 1.0);
+}
+
+// The colour of a bar pixel at content position `uv`: the filled tile, read from a coarser mip level the further
+// the pixel is from the picture, and dimmed towards the outer end. `GeneratedBarsLook` has the same arithmetic.
+static float3 generated_bar(texture2d_array<float> tiles, constant GeneratedBars &g, float2 uv) {
+    constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    bool vertical = g.layout.z > 0.5;
+    float along = vertical ? uv.y : uv.x, cross = saturate(vertical ? uv.x : uv.y);
+    int k = (g.origins.z > 1.5 && along > 0.5) ? 1 : 0;
+    float t = (along - (k == 0 ? g.origins.x : g.origins.y)) / g.layout.y;
+    float alongHeights = vertical ? 1.0 : g.layout.w, crossHeights = vertical ? g.layout.w : 1.0;
+    float dist = max(max(-along, along - 1.0), 0.0) * alongHeights;
+    float lod = clamp(log2(max(g.look.x * dist, 1e-9) * g.origins.w / crossHeights), 0.0, g.look.z);
+    float3 c = tiles.sample(s, vertical ? float2(cross, t) : float2(t, cross), uint(k), level(lod)).rgb;
+    float b = saturate(dist / max(g.layout.x * alongHeights, 1e-9));
+    return c * (1.0 - g.look.y * b * b * (3.0 - 2.0 * b));
+}
+
+fragment float4 present_generated_fragment(VOut in [[stage_in]],
+                                           texture2d<float> tex [[texture(0)]],
+                                           texture2d<float> ambientTex [[texture(1)]],
+                                           texture2d_array<float> tiles [[texture(2)]],
+                                           constant PresentParams &p [[buffer(0)]],
+                                           constant GeneratedBars &g [[buffer(2)]]) {
+    float2 uv = in.uv * p.uv.xy + p.uv.zw;
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        float3 c = generated_bar(tiles, g, uv);
+        // Dither: a blurred gradient bands in an 8-bit drawable.
+        c = saturate(c + (hash12(in.pos.xy + p.edr.z + 71.0) - 0.5) * p.deband.w);
+        return present_output(c, p);
+    }
+    return present(in, tex, ambientTex, p, nullptr);
 }

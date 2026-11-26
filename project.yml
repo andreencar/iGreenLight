@@ -40,6 +40,11 @@ targets:
       # Shipped in the app and shown under Settings → About.
       - path: Licenses
         type: folder
+      # The MI-GAN model of Spatial Fill's generated bars (scripts/spatial-fill/migan/setup.sh makes it; it isn't
+      # in the repository, and without it that mode shows the usual bars).
+      - path: Models
+        type: folder
+        optional: true
     dependencies:
       - package: WebRTC
       # Root helper that keeps AWDL off during a stream; installed by the user from Settings → Network.

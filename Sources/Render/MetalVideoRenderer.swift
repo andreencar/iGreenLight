@@ -55,6 +55,10 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var altDownscalePipeline: MTLRenderPipelineState!
     private var cellFeaturesPipeline: MTLComputePipelineState!
     private var ambientPipeline: MTLRenderPipelineState!
+    /// `present_generated_fragment`: the present pass with the bars a network painted.
+    private var generatedPipeline: MTLRenderPipelineState!
+    private var generatedPipelineEDR: MTLRenderPipelineState!
+    private var generatedBars: GeneratedBarsRenderer!
 
     /// A decoded frame with what is known about it when it arrives.
     private struct Arrived {
@@ -129,6 +133,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     // pass uses the latest mapping it produced (at most a frame or two old; the table moves slowly anyway).
     private var smartMapping: (mapping: SpatialFillMapping, expansion: Double, mode: SpatialFillMode)?
     private var smartStatus = "-"
+    /// Generated bars: the HUD the same detector found, as the tile pass masks it, for the layout it was made for.
+    private var generatedHUD: (mask: GeneratedBarsHUDMask, layout: GeneratedBarsLayout, status: String)?
 
     private func read<T>(_ key: KeyPath<Config, T>) -> T { lock.lock(); defer { lock.unlock() }; return config[keyPath: key] }
     private func write<T>(_ key: WritableKeyPath<Config, T>, _ value: T) { lock.lock(); config[keyPath: key] = value; lock.unlock() }
@@ -188,7 +194,13 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// Human-readable description of the upscaling chain that ran for the last frame (for the stats overlay).
     var upscaleStatus: String { lock.lock(); defer { lock.unlock() }; return status }
     /// Smart Spatial Fill's state for the stats overlay: analysis time, HUD boxes, cuts.
-    var spatialFillStatus: String { lock.lock(); defer { lock.unlock() }; return smartStatus }
+    var spatialFillStatus: String {
+        if read(\.spatialFill).isGenerated {
+            lock.lock(); let hud = config.spatialFillHUD ? generatedHUD?.status : "HUD not masked"; lock.unlock()
+            return generatedBars.status + (hud.map { ", " + $0 } ?? "")
+        }
+        lock.lock(); defer { lock.unlock() }; return smartStatus
+    }
     var timingSummary: String { timing.current }
     /// Average GPU time per frame (ms) over the last reporting window of `FrameTiming`; nil until one has closed.
     var recentGPUMs: Double? { timing.recentGPU }
@@ -296,6 +308,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             throw SetupError(errorDescription: "The app's shaders are incomplete (spatial_fill_cell_features).")
         }
         cellFeaturesPipeline = try device.makeComputePipelineState(function: cellKernel)
+        generatedPipeline = try pipeline("present_generated_fragment", .bgra8Unorm)
+        generatedPipelineEDR = try pipeline("present_generated_fragment", .rgba16Float)
+        generatedBars = GeneratedBarsRenderer(device: device, commandQueue: queue, tilesPipeline: try pipeline("spatial_fill_tiles_fragment", .rgba8Unorm))
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -543,7 +558,10 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let fills = config.spatialFill != .off && expansion > 1.001
         var warp: SpatialFillMapping?
         var warpLabel = ""
-        if fills {
+        // Generated bars: the picture as Fit has it, whatever the Scaling setting, and a network paints the bars.
+        let generated = fills && config.spatialFill.isGenerated
+            ? GeneratedBarsLayout(expansion: expansion, sourceAspect: sw / sh, vertical: vertical, tiles: config.spatialFill == .generated2 ? 2 : 1) : nil
+        if fills, generated == nil {
             if config.spatialFill.isSmart {
                 let name = config.spatialFill == .smartAlt ? "smart (alt analysis)" : "smart"
                 lock.lock(); let latest = smartMapping; let st = smartStatus; lock.unlock()
@@ -567,7 +585,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // one texel per pixel in the middle and magnifies it towards the edges it fills.
             if vertical { cw = dw; ch = sh * dw / sw } else { ch = dh; cw = sw * dh / sh }
         } else {
-            switch config.scaling {
+            switch generated != nil ? .fit : config.scaling {
             case .stretch: break
             case .fit: let s = min(dw / sw, dh / sh); cw = sw * s; ch = sh * s
             case .zoom: let s = max(dw / sw, dh / sh); cw = sw * s; ch = sh * s
@@ -585,6 +603,16 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
                         style: config.spatialFillStyle, hud: config.spatialFillHUD)
             }
             lastLumaPlane = nil
+            if let generated, let rgb = rgbTexture {
+                // The HUD Smart mode's detector finds is left out of what the network is given.
+                var mask = GeneratedBarsHUDMask.none
+                if config.spatialFillHUD {
+                    analyse(rgb, lumaPlane: nil, cmd, at: tickTime, expansion: expansion, vertical: vertical, mode: config.spatialFill,
+                            style: config.spatialFillStyle, hud: true, bars: generated)
+                    lock.lock(); if let h = generatedHUD, h.layout == generated { mask = h.mask }; lock.unlock()
+                }
+                generatedBars.encode(rgb, cmd, layout: generated, hud: mask)
+            }
         }
         guard let rgb = rgbTexture, let drawable = nextDrawable() else {
             // No drawable to show it on, but the picture is converted: keep it, a redraw may want it.
@@ -593,7 +621,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         }
 
         // Ambient bars: only when Fit leaves at least a pixel of bar. Updated per decoded frame (and once when just enabled).
-        let wantAmbient = warp == nil && config.ambient && config.scaling == .fit && (dw - cw >= 1 || dh - ch >= 1)
+        // Generated bars take their place once the first are ready; until then, and without the model, the glow.
+        let generatedTiles = generated.flatMap { generatedBars.texture(for: $0) }
+        let wantAmbient = warp == nil && generatedTiles == nil && config.ambient && (config.scaling == .fit || generated != nil) && (dw - cw >= 1 || dh - ch >= 1)
         if !wantAmbient { ambientPrimed = false }
         else if frame != nil || !ambientPrimed { updateAmbient(from: rgb, cmd, at: tickTime) }
         let ambientSource = wantAmbient && ambientPrimed ? ambientTexture : nil
@@ -615,6 +645,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             if config.deband { parts.append("deband" + (config.debandBoost > 1 ? String(format: " ×%.2f", min(config.debandBoost, 2)) : "")) }
             if wantAmbient { parts.append("ambient bars") }
             if warp != nil { parts.append(warpLabel) }
+            if generated != nil { parts.append("generated bars: " + generatedBars.status) }
             if edrDrawable && config.edr != .off { parts.append(String(format: "EDR ×%.1f (headroom %.1f)", peak, headroom)) }
             label = parts.joined(separator: ", ")
             frameSeed = Float((frameCount &* 37) % 1024)
@@ -644,6 +675,11 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             enc.setRenderPipelineState(edrDrawable ? spatialFillPipelineEDR : spatialFillPipeline)
             var table = SpatialFillWarpBuffer(mapping: warp)
             enc.setFragmentBytes(&table.bytes, length: table.bytes.count, index: 1)
+        } else if let generated, let generatedTiles {
+            enc.setRenderPipelineState(edrDrawable ? generatedPipelineEDR : generatedPipeline)
+            var values = generated.shaderValues(resolution: generatedTiles.width)
+            enc.setFragmentTexture(generatedTiles, index: 2)
+            enc.setFragmentBytes(&values, length: MemoryLayout<SIMD4<Float>>.stride * values.count, index: 2)
         } else {
             enc.setRenderPipelineState(edrDrawable ? presentPipelineEDR : presentPipeline)
         }
@@ -728,7 +764,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// picture) with its own pass into a float image and adds the per-cell HUD features. Render queue, with
     /// `renderLock` held.
     private func analyse(_ rgb: MTLTexture, lumaPlane: (texture: MTLTexture, black: Float, scale: Float)?, _ cmd: MTLCommandBuffer,
-                         at time: CFTimeInterval, expansion: Double, vertical: Bool, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
+                         at time: CFTimeInterval, expansion: Double, vertical: Bool, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool,
+                         bars: GeneratedBarsLayout? = nil) {
         lock.lock()
         if analysisBusy { lock.unlock(); return }
         analysisBusy = true
@@ -765,7 +802,10 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // Copied out at once: the next frame's analysis may write the buffer again.
             let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: aw * ah)
             let luma = LumaImage(width: aw, height: ah, pixels: (0..<(aw * ah)).map { Float(bytes[$0]) / 255 })
-            self?.analysisQueue.async { self?.track(luma, cells: nil, at: time, expansion: expansion, vertical: vertical, mode: mode, style: style, hud: hud) }
+            self?.analysisQueue.async {
+                if let bars { self?.trackHUD(luma, at: time, layout: bars) }
+                else { self?.track(luma, cells: nil, at: time, expansion: expansion, vertical: vertical, mode: mode, style: style, hud: hud) }
+            }
         }
     }
 
@@ -850,6 +890,28 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         analysisBusy = false
         lock.unlock()
         // The next frame is drawn with it: the stream keeps sending frames, so no redraw of its own is needed.
+    }
+
+    /// Only touched on `analysisQueue`.
+    private var barsHUD: SpatialFillHUD?
+    private var barsHUDTime: CFTimeInterval?
+
+    /// Generated bars: the HUD detector alone (no warp to track), on the picture the right way up, so its boxes
+    /// are in the picture's own coordinates whichever way the bars lie. Analysis queue.
+    private func trackHUD(_ luma: LumaImage, at time: CFTimeInterval, layout: GeneratedBarsLayout) {
+        let detector = barsHUD ?? SpatialFillHUD()
+        barsHUD = detector
+        // Back after a while in another mode: what it knew is stale.
+        if let last = barsHUDTime, time - last > 1 { detector.reset() }
+        let dt = barsHUDTime.map { min(max(time - $0, 0), 0.25) } ?? 0
+        barsHUDTime = time
+        let boxes = detector.update(luma, dt: dt)
+        let mask = GeneratedBarsHUDMask(boxes: boxes, layout: layout)
+        let text = boxes.isEmpty ? "HUD none found" : mask.boxes.isEmpty ? "HUD \(boxes.count) boxes, too large to mask" : "HUD \(boxes.count) boxes masked"
+        lock.lock()
+        generatedHUD = (mask, layout, text)
+        analysisBusy = false
+        lock.unlock()
     }
 
     private struct CaptureRequest {

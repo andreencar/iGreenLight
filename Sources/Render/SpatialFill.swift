@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 
 /// What Spatial Fill does when the screen is wider than the picture.
 enum SpatialFillMode: String, CaseIterable, Identifiable, Codable {
-    case off, panoramic, smart, smartAlt
+    case off, panoramic, smart, smartAlt, generated, generated2
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -24,10 +24,14 @@ enum SpatialFillMode: String, CaseIterable, Identifiable, Codable {
         case .panoramic: "Panoramic (fixed warp)"
         case .smart: "Smart (follows the picture)"
         case .smartAlt: "Smart, alternative analysis"
+        case .generated: "Generated bars (MI-GAN)"
+        case .generated2: "Generated bars, a tile per bar (2× cost)"
         }
     }
     /// Both Smart modes: the same warp, tracking and HUD protection; only the analysis differs.
     var isSmart: Bool { self == .smart || self == .smartAlt }
+    /// The picture keeps its true shape and a network paints the bars (`SpatialFillGenerated.swift`).
+    var isGenerated: Bool { self == .generated || self == .generated2 }
 }
 
 struct SpatialFillLUT: Equatable {

@@ -259,7 +259,7 @@ struct StreamView: View {
     private func sideColumnCentre(in size: CGSize, trailingInset: CGFloat, width: CGFloat) -> CGFloat {
         let aspect = session.decodedSize.map { CGFloat($0.0) / CGFloat(max($0.1, 1)) } ?? 16.0 / 9
         // Spatial Fill covers the whole width of a screen wider than the picture.
-        let picture = settings.scaling == .fit && settings.spatialFill == .off ? min(size.width, size.height * aspect) : size.width
+        let picture = (settings.scaling == .fit && settings.spatialFill == .off) || settings.spatialFill.isGenerated ? min(size.width, size.height * aspect) : size.width
         let bar = (size.width - picture) / 2
         // No bar to speak of (the picture fills the width): inside the safe area, over the picture's edge.
         guard bar >= 24 else { return size.width - trailingInset - 6 - width / 2 }
@@ -366,7 +366,7 @@ struct StreamView: View {
             Text("path: \(s.path)")
             Text("server video: \(s.serverSize ?? "-")  requested: \(settings.requestedSize.width)x\(settings.requestedSize.height)")
             Text("upscale: \(s.upscale)  [\(settings.scaling.rawValue)]")
-            if settings.spatialFill.isSmart { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
+            if settings.spatialFill.isSmart || settings.spatialFill.isGenerated { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
             if let note = s.frameRateNote { Text("protect frame rate: \(note)").foregroundStyle(.orange) }
             if let note = s.sharpenNote { Text("adaptive: \(note)") }
             Text("render cost: \(session.renderer?.timingSummary ?? "-")")
@@ -491,6 +491,9 @@ struct StreamMenu: View {
                         if settings.spatialFill.isSmart {
                             XboxChoiceRow(id: "menu-spatialfill-style", title: "Spatial Fill style", options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
                             XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD's shape", isOn: $settings.spatialFillHUD)
+                        }
+                        if settings.spatialFill.isGenerated {
+                            XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD out of the bars", isOn: $settings.spatialFillHUD)
                         }
                         if settings.spatialFillCapture {
                             XboxRow(id: "menu-capture", title: captureLabel, action: captureTestFrame) { Image(systemName: "camera").foregroundStyle(Xbox.secondaryText) }

@@ -33,7 +33,7 @@ while let a = args.popFirst() {
     case "-h", "--help":
         print("""
         usage: run.sh [--only m0,m1,...] [--frames DIR] [--video FILE]... [--out DIR] [--no-synthetic] [--full-size]
-          --only LIST     sections to run: m0 m1 m2 m3 m4 m5 m6 m7 alt (default: all)
+          --only LIST     sections to run: m0 m1 m2 m3 m4 m5 m6 m7 alt gen steady (default: all)
           --frames DIR    PNG/JPEG test frames (default: the app's Spatial Fill/Frames folder, if it exists)
           --video FILE    a video file of your own to run through the live pipeline (section m6); repeatable
           --out DIR       where to write (default: build/spatial-fill)
@@ -138,7 +138,7 @@ Stretch is horizontal over vertical scale: 1 is the picture's true shape. "Centr
 """)
 let sections: [(String, (Report) throws -> Void)] = [
     ("m0", runBaselines), ("m1", runStills), ("m2", runTemporal), ("m3", runHUD), ("m4", runSeams),
-    ("m5", runPerformance), ("m6", runVideo), ("m7", runGating), ("alt", runAlt),
+    ("m5", runPerformance), ("m6", runVideo), ("m7", runGating), ("alt", runAlt), ("gen", runGenerated), ("steady", runSteadiness),
 ]
 for (name, run) in sections where wants(name) {
     print("section \(name)")

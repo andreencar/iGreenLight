@@ -178,7 +178,7 @@ struct SettingsView: View {
                                   detail: "Strong keeps more of the middle at its true shape and stretches the sides harder; Gentle spreads the stretch more evenly. At 32:9 the middle can only keep its shape in a narrower band.",
                                   options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
                     XboxToggleRow(id: "set-spatialfill-hud", title: "Keep the HUD's shape (Smart)",
-                                  detail: "Finds the HUD (what stays put with sharp edges while the game world moves) and keeps it at its true shape at the screen edges; the stretch moves inwards while it's on screen. It needs the picture to move to tell a HUD from scenery.",
+                                  detail: "Finds the HUD (what stays put with sharp edges while the game world moves) and keeps it at its true shape at the screen edges; the stretch moves inwards while it's on screen. It needs the picture to move to tell a HUD from scenery. With Generated bars, the same HUD is kept out of what the network continues into the bars.",
                                   isOn: $settings.spatialFillHUD)
                     XboxToggleRow(id: "set-spatialfillcapture", title: "Test-frame capture in the stream menu",
                                   detail: "Adds \"Capture test frame\" to the stream menu. It saves the next decoded frame as a PNG, the material the Spatial Fill comparison harness (scripts/spatial-fill) renders at 21:9 and 32:9.",

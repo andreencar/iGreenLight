@@ -188,6 +188,76 @@ it), so importance, the warp builder, the tracker and HUD detection work unchang
 side; the mapping's `vertical` flag tells the shader and the CPU reference to apply the tables to the height and
 the HUD weights across the width.
 
+### Generated bars (MI-GAN)
+
+**Generated bars (MI-GAN)** in the Spatial Fill setting and the stream menu. Unlike the other modes it doesn't warp
+anything: the picture keeps its true shape and place, as Fit has it, and a pretrained inpainting network paints the
+bars from the current frame alone. The only thing carried over from earlier frames is the bars' own last picture,
+and only while the picture beside them is still (see "Steady from frame to frame" below).
+
+The network is MI-GAN (Sargsyan et al., ICCV 2023; Picsart AI Research, MIT licence for code and weights), the 256 px
+model trained on Places2 photographs, converted to Core ML by `scripts/spatial-fill/migan/setup.sh`. The model is not
+in the repository: run that script once, then `xcodegen generate` and build. Without `Models/MIGAN256.mlmodelc` the
+mode shows the usual bars (the glow, if that is on) and the stats overlay says so. Mac only for now: the iOS target
+doesn't bundle the model.
+
+- `spatial_fill_tiles_fragment` draws what the network takes: a 256 × 256 tile with the mask in its alpha. By
+  default **one tile** holds the whole picture squeezed into its middle and both bars at its ends, so each frame
+  costs one run. **Generated bars, a tile per bar** gives each bar a tile of its own with the part of the picture
+  next to it, as close to square on screen as it can be: closer to what the network was trained on, two runs a frame.
+- `GeneratedBarsRenderer` copies the tiles to memory, runs the network on a queue of its own and puts its picture
+  into a small texture array with mips. A frame that arrives while the network is busy is skipped; the picture is
+  never held up, and the bars are a frame or two behind it.
+- `present_generated_fragment` draws the bars from that texture, from a coarser mip level the further a pixel is
+  from the picture (`GeneratedBarsLook`: a blur radius of 12 % of the distance) and 25 % darker at the outer end.
+
+Measured on an M1 Max while it was also decoding a stream (harness `--only gen`, optimised build): one run of the
+256 px network takes 10.5 ms on the GPU, 16.0 ms on the Neural Engine, 127 ms on the CPU; the 512 px network 18 ms
+and 35 ms. A 60 fps stream leaves 16.7 ms, so the app uses the 256 px network on the GPU. Compute units "all" picks
+a mix that takes 73 ms. Measure from a process in front or started by launchd: one started from an app that is
+being napped runs about ten times slower.
+
+**Steady from frame to frame.** The network has no memory, so on a still shot the little that changes in its input
+changes its paint, and the bars shimmer. `GeneratedBarsSmoother` (`SpatialFillGeneratedSmoothing.swift`, called
+around the network in `GeneratedBarsRenderer.fill`) blends each result with what was shown before, by a weight that
+depends only on how much the picture beside the bar has changed since: the tile is reduced to 32 × 32 cell means
+and compared with a reference that is smoothed along with the bars (so a slow drift adds up until it counts, and a
+skipped run only makes the next comparison larger). Per line across the bar, the change is the largest among the
+picture's cells within a quarter of the tile of the seam: up to 1 step (of 255) the bar keeps 85 % of what was
+shown, from 3 steps on nothing, and that line is the network's new picture byte for byte. The mean change of the
+whole tile scales all of it, to nothing from 6 steps on, so a cut or a pan resets the whole bar in one run. A new
+layout starts from nothing. The stats overlay shows the share held.
+
+Measured (harness `--only steady`, 30 runs at 21:9, mean change of the bar as shown between runs in 8-bit steps,
+unsmoothed → smoothed, one tile): still shot with ±1.5 % noise per pixel 0.16 → 0.03 (the picture's own edge: 2.5);
+with ±1 % noise per 8 × 8 block added, which is what makes the network flicker, 0.91 → 0.15 (edge 3.1), and
+1.02 → 0.37 with a tile per bar; subject walking past 2.14 → 1.74; pan 10.18 → 10.12 (nothing held). Trails: in
+the first run after a cut the smoothed bar is the unsmoothed one exactly (difference 0.00, at 60 and at 30 runs a
+second, both tile counts); on the pan it is 0.06 of a step away on average against 10.2 of change per run. The one
+place it is measurably behind is a pan of a hundredth of the width per second: 0.45 of a step nearer the previous
+run's paint than this run's, where the network's own paint changes by 3.0 a run. Halving the thresholds
+(0.5 and 1.5) more than halves that lag and leaves twice the flicker on the still shot (0.11 of the picture's change
+instead of 0.05); doubling them lets a pan trail (6 steps). Cost: 0.09 ms a run for one tile, 0.20 ms for two
+(0.12 and 0.24 unoptimised; M1 Max, started by launchd). The noise is made up: none of this has been measured on
+a live stream's compression noise yet.
+
+**The HUD is kept out of the bars.** A minimap or a health bar at the picture's edge would be continued into the
+bar as a smear of HUD, so the tile pass marks it "to fill" like the bar (alpha 0, black) and the network paints
+scene there and continues that; only the bars are drawn from the tiles, so the HUD on screen is untouched. The
+boxes come from Smart mode's detector (`SpatialFillHUD`, the default analysis), run on its own without the warp
+tracker (`MetalVideoRenderer.trackHUD`, on the analysis queue) and on the picture the right way up, so they are in
+picture coordinates for bars on either axis. `GeneratedBarsHUDMask` grows each box by 2 % of the picture's height
+on every side (soft edges, drop shadows) and applies a limit per tile: if the boxes together cover more than a
+third of the picture that tile holds, that tile is not masked at all, since the network needs scene to continue
+and that much "HUD" is more likely a menu. The setting is the HUD switch Smart has ("Keep the HUD out of the bars"
+in the stream menu); the stats overlay says how many boxes are masked. Like Smart's protection it needs about a
+second of moving picture to find a HUD, so the bars show the smear until then. `SpatialFillGeneratedHUDTests`
+checks the geometry and the tile pass against the CPU reference; the effect on what the network paints has not
+been judged on a game yet.
+
+Not done, and not yet seen on a live stream: nothing is done at scene cuts, and the only pictures judged so far are
+photographs and the generated test scenes, not games.
+
 ## Known limits
 
 - HUD protection moves the stretch inward for the whole frame while a HUD is on screen (see M3).
