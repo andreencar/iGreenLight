@@ -38,8 +38,9 @@ Lee, SIGGRAPH Asia 2008), real-time streaming video retargeting (Krähenbühl, L
 
 - **Panoramic** mode: a fixed warp whose slope falls off as a parabola from the middle; the edge stretch is
   capped at 1.5 × the expansion, so the middle takes a little stretch too (about ×1.14 at 2560×1080, ×1.71 at
-  32:9). It ignores the picture; it exists to prove the GPU path end to end and as the baseline the content-aware
-  tables must beat.
+  32:9). Its curve ignores the picture; it exists to prove the GPU path end to end and as the baseline the
+  content-aware tables must beat. With **Keep the HUD's shape** on it runs the HUD detector (M3) and blends in the
+  HUD table while a HUD is on screen, like Smart; the curve itself stays fixed (`SpatialFillTracker(fixed:)`).
 - **Test-frame capture**: turn on *Test-frame capture in the stream menu*, then *Capture test frame* during a
   stream saves the next decoded frame (RGB, decoded size; after the VideoToolbox ML scaler when it ran, which the
   file name marks `-vtml`) to `Spatial Fill/Frames` in the app's data folder (*Show test frames folder*).
@@ -209,7 +210,10 @@ doesn't bundle the model.
   into a small texture array with mips. A frame that arrives while the network is busy is skipped; the picture is
   never held up, and the bars are a frame or two behind it.
 - `present_generated_fragment` draws the bars from that texture, from a coarser mip level the further a pixel is
-  from the picture (`GeneratedBarsLook`: a blur radius of 12 % of the distance) and 25 % darker at the outer end.
+  from the picture (`GeneratedBarsLook`: a blur radius of 12 % of the distance), with a vignette to 60 % darker at the screen's
+  border. Over the first 0.8 % of the picture's height (at most half the bar) the bar fades from the picture
+  itself, mirrored at its edge, into the network's paint, so no line shows where the two meet. It was 3 % at
+  first, and the mirror image of wires and signs at the picture's edge was plain to see.
 
 Measured on an M1 Max while it was also decoding a stream (harness `--only gen`, optimised build): one run of the
 256 px network takes 10.5 ms on the GPU, 16.0 ms on the Neural Engine, 127 ms on the CPU; the 512 px network 18 ms
@@ -254,6 +258,13 @@ in the stream menu); the stats overlay says how many boxes are masked. Like Smar
 second of moving picture to find a HUD, so the bars show the smear until then. `SpatialFillGeneratedHUDTests`
 checks the geometry and the tile pass against the CPU reference; the effect on what the network paints has not
 been judged on a game yet.
+
+The steps overlap: while the network runs on one frame's tiles the GPU draws the next frame's, and the newest
+waits for the network. The bars are therefore renewed every frame while a run takes under a frame (before this
+the whole round trip had to fit, and at 60 fps it did not: the bars ran at 30 Hz). "Generated bars, finer" uses
+the 512 px network: four times the pixels in the bars at about twice the time per run, so below 60 Hz on the
+reference Mac. HUD masking has its own switch for this mode and is off by default: on a live stream the bars
+looked better with the HUD continued than with the network inventing what is behind it.
 
 Not done, and not yet seen on a live stream: nothing is done at scene cuts, and the only pictures judged so far are
 photographs and the generated test scenes, not games.

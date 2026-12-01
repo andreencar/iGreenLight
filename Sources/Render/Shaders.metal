@@ -354,7 +354,7 @@ fragment float4 present_spatial_fill_fragment(VOut in [[stage_in]],
 struct GeneratedBars {
     float4 layout;    // x: length of a bar, y: what a tile covers, z: 1 = bars above and below, w: the picture's aspect
     float4 origins;   // x: where tile 0 starts, y: tile 1, z: number of tiles (1 or 2), w: the tiles' size in pixels
-    float4 look;      // x: blur radius per distance from the picture, y: dimming at the outer end, z: coarsest mip level
+    float4 look;      // x: blur radius per distance from the picture, y: dimming at the outer end, z: coarsest mip level, w: fade length
 };
 
 // The HUD boxes kept out of what the network is given (`GeneratedBarsHUDMask`).
@@ -397,7 +397,7 @@ fragment float4 spatial_fill_tiles_fragment(VOut in [[stage_in]], texture2d<floa
 
 // The colour of a bar pixel at content position `uv`: the filled tile, read from a coarser mip level the further
 // the pixel is from the picture, and dimmed towards the outer end. `GeneratedBarsLook` has the same arithmetic.
-static float3 generated_bar(texture2d_array<float> tiles, constant GeneratedBars &g, float2 uv) {
+static float3 generated_bar(texture2d<float> tex, texture2d_array<float> tiles, constant GeneratedBars &g, float2 uv) {
     constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
     bool vertical = g.layout.z > 0.5;
     float along = vertical ? uv.y : uv.x, cross = saturate(vertical ? uv.x : uv.y);
@@ -408,7 +408,11 @@ static float3 generated_bar(texture2d_array<float> tiles, constant GeneratedBars
     float lod = clamp(log2(max(g.look.x * dist, 1e-9) * g.origins.w / crossHeights), 0.0, g.look.z);
     float3 c = tiles.sample(s, vertical ? float2(cross, t) : float2(t, cross), uint(k), level(lod)).rgb;
     float b = saturate(dist / max(g.layout.x * alongHeights, 1e-9));
-    return c * (1.0 - g.look.y * b * b * (3.0 - 2.0 * b));
+    // The way in: from the picture itself, mirrored at its edge, to the network's paint.
+    float m = along < 0.0 ? -along : 2.0 - along;
+    float3 mirrored = tex.sample(s, vertical ? float2(cross, m) : float2(m, cross), level(0.0)).rgb;
+    float w = smoothstep(0.0, max(min(g.look.w, 0.5 * g.layout.x * alongHeights), 1e-9), dist);
+    return mix(mirrored, c, w) * (1.0 - g.look.y * b * b * (3.0 - 2.0 * b));
 }
 
 fragment float4 present_generated_fragment(VOut in [[stage_in]],
@@ -419,7 +423,7 @@ fragment float4 present_generated_fragment(VOut in [[stage_in]],
                                            constant GeneratedBars &g [[buffer(2)]]) {
     float2 uv = in.uv * p.uv.xy + p.uv.zw;
     if (any(uv < 0.0) || any(uv > 1.0)) {
-        float3 c = generated_bar(tiles, g, uv);
+        float3 c = generated_bar(tex, tiles, g, uv);
         // Dither: a blurred gradient bands in an 8-bit drawable.
         c = saturate(c + (hash12(in.pos.xy + p.edr.z + 71.0) - 0.5) * p.deband.w);
         return present_output(c, p);

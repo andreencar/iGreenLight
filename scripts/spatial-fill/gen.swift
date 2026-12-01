@@ -161,7 +161,7 @@ private func bars(_ filled: [UInt8], layout: GeneratedBarsLayout, screen: Screen
     shown.reserveCapacity(barPx * screen.height * 3)
     for y in 0..<screen.height { for x in 0..<barPx {
         let u = (Double(x) + 0.5 - Double(barPx)) / Double(picture), v = (Double(y) + 0.5) / Double(screen.height)
-        let c = SpatialFillGeneratedReference.barColour(u, v, pyramids: pyr, layout: layout, look: GeneratedBarsLook(), resolution: res)
+        let c = SpatialFillGeneratedReference.barColour(u, v, source: nil, pyramids: pyr, layout: layout, look: GeneratedBarsLook(), resolution: res)
         for k in 0..<3 { shown.append(UInt8(min(max(c[k].rounded(), 0), 255))) }
     } }
     let hole = Int(layout.bar / layout.span * Double(res))

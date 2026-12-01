@@ -186,6 +186,9 @@ final class AppSettings: ObservableObject {
     /// Smart Spatial Fill: how the stretch is shared between the middle and the sides, and HUD protection.
     @AppStorage("spatialFillStyle") var spatialFillStyle: SpatialFillStyle = .balanced
     @AppStorage("spatialFillHUD") var spatialFillHUD = true
+    /// Generated bars: leave the HUD out of what the network is given. Off by default: with it the network has
+    /// more to invent beside the bar, and what it paints there has looked worse than a continued HUD.
+    @AppStorage("spatialFillGeneratedHUD") var spatialFillGeneratedHUD = false
     /// Adds "Capture test frame" to the stream menu, for the Spatial Fill comparison harness.
     @AppStorage("spatialFillCapture") var spatialFillCapture = false
 

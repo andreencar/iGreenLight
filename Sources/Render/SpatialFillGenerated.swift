@@ -63,11 +63,11 @@ struct GeneratedBarsLayout: Equatable {
     func tile(at along: Double) -> Int { tiles == 2 && along > 0.5 ? 1 : 0 }
 
     /// `GeneratedBars` in Shaders.metal: (bar, span, 1 = vertical, the picture's aspect), (start of tile 0, of
-    /// tile 1, number of tiles, the tiles' size in pixels) and (blur, dimming, coarsest mip level, unused).
+    /// tile 1, number of tiles, the tiles' size in pixels) and (blur, dimming, coarsest mip level, fade length).
     func shaderValues(resolution: Int, look: GeneratedBarsLook = GeneratedBarsLook()) -> [SIMD4<Float>] {
         [SIMD4(Float(bar), Float(span), vertical ? 1 : 0, Float(sourceAspect)),
          SIMD4(Float(origin(tile: 0)), Float(origin(tile: 1)), Float(tiles), Float(resolution)),
-         SIMD4(Float(look.blur), Float(look.dim), Float(GeneratedBarsLook.coarsestLevel(resolution: resolution)), 0)]
+         SIMD4(Float(look.blur), Float(look.dim), Float(GeneratedBarsLook.coarsestLevel(resolution: resolution)), Float(look.fade))]
     }
 }
 
@@ -76,8 +76,13 @@ struct GeneratedBarsLook: Equatable {
     /// Blur radius per distance from the picture (both in picture heights): 0.12 is a radius of 3 % of the
     /// picture's height a quarter of its height out.
     var blur = 0.12
-    /// How much darker the bar is at its outer end.
-    var dim = 0.25
+    /// The vignette: how much darker the bar is at its outer end, the screen's border.
+    var dim = 0.6
+    /// The way into the bar: over this distance from the picture (in picture heights; at most half the bar) the
+    /// bar goes from the picture itself, mirrored at its edge, to what the network painted, so there is no line
+    /// where the sharp picture meets the soft paint. Short: a few pixels hide the line, while at 3 % the mirror
+    /// image of wires and signs at the picture's edge was plain to see.
+    var fade = 0.008
 
     /// Mip level of a tile `resolution` wide for a point `distance` picture heights from the picture.
     func lod(distance: Double, layout: GeneratedBarsLayout, resolution: Int) -> Double {
@@ -91,6 +96,12 @@ struct GeneratedBarsLook: Equatable {
     func brightness(distance: Double, layout: GeneratedBarsLayout) -> Double {
         let t = min(max(distance / max(layout.bar * layout.alongHeights, 1e-9), 0), 1)
         return 1 - dim * t * t * (3 - 2 * t)
+    }
+
+    /// How much of the network's paint (against the mirrored picture) shows `distance` from the picture.
+    func paint(distance: Double, layout: GeneratedBarsLayout) -> Double {
+        let t = min(max(distance / max(min(fade, 0.5 * layout.bar * layout.alongHeights), 1e-9), 0), 1)
+        return t * t * (3 - 2 * t)
     }
 }
 
@@ -337,14 +348,20 @@ enum SpatialFillGeneratedReference {
 
     /// The colour of a bar pixel at content position `u`, `v` (outside 0…1 along the filled axis), as
     /// `generated_bar` in Shaders.metal computes it.
-    static func barColour(_ u: Double, _ v: Double, pyramids: [Pyramid], layout: GeneratedBarsLayout, look: GeneratedBarsLook, resolution: Int) -> SIMD4<Double> {
+    static func barColour(_ u: Double, _ v: Double, source: RGBAImage?, pyramids: [Pyramid], layout: GeneratedBarsLayout, look: GeneratedBarsLook, resolution: Int) -> SIMD4<Double> {
         let along = layout.vertical ? v : u, cross = min(max(layout.vertical ? u : v, 0), 1)
         let k = layout.tile(at: along)
         let t = (along - layout.origin(tile: k)) / layout.span
         let distance = max(-along, along - 1, 0) * layout.alongHeights
         let lod = look.lod(distance: distance, layout: layout, resolution: resolution)
         let c = layout.vertical ? pyramids[k].sample(cross, t, lod: lod) : pyramids[k].sample(t, cross, lod: lod)
-        return c * look.brightness(distance: distance, layout: layout)
+        // The picture mirrored at its edge, for the way in (without `source`: the network's paint alone).
+        guard let source else { return c * look.brightness(distance: distance, layout: layout) }
+        let m = along < 0 ? -along : 2 - along
+        let mu = layout.vertical ? cross : m, mv = layout.vertical ? m : cross
+        let mirrored = source.sample(mu * Double(source.width), mv * Double(source.height))
+        let w = look.paint(distance: distance, layout: layout)
+        return (mirrored * (1 - w) + c * w) * look.brightness(distance: distance, layout: layout)
     }
 
     /// The picture at its true shape in the middle of a `width` × `height` screen, with generated bars.
@@ -369,7 +386,7 @@ enum SpatialFillGeneratedReference {
             for x in 0..<width {
                 let u = (Double(x) + 0.5 - ox) / cw
                 var c = u < 0 || u > 1 || v < 0 || v > 1
-                    ? barColour(u, v, pyramids: pyr, layout: layout, look: look, resolution: resolution)
+                    ? barColour(u, v, source: source, pyramids: pyr, layout: layout, look: look, resolution: resolution)
                     : source.sample(u * sw, v * sh)
                 c[3] = 255
                 out.set(x, y, c)

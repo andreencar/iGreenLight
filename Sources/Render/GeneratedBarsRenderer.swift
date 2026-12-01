@@ -8,10 +8,18 @@ import QuartzCore
 /// Per decoded frame the render pass draws the tiles the network takes (`spatial_fill_tiles_fragment`) and copies
 /// them to memory. When the GPU is done, the network runs on a queue of its own, its picture goes into a small
 /// texture array with mips, and the present pass uses the latest one there is: the picture is never held up, and
-/// the bars are a frame or two behind it. A frame that arrives while the network is still busy is skipped.
+/// the bars are a frame or two behind it.
+///
+/// The three steps overlap: while the network runs on one frame's tiles, the GPU draws the next frame's, and those
+/// wait for the network (the newest replaces any still waiting). So the bars are renewed as often as the network
+/// alone allows, every frame at 60 fps while a run takes under 16.7 ms, and not once per whole round trip.
 final class GeneratedBarsRenderer {
-    /// The tiles' size: the 256 px model, about 10 ms a run on an M1 Max GPU. The 512 px one takes 18 ms.
+    /// The tiles' size by default: the 256 px model, about 10 ms a run on an M1 Max GPU. The 512 px one takes 18 ms.
     static let resolution = 256
+    static let fineResolution = 512
+
+    /// One frame's tiles on their way to the network.
+    private struct Job { let buffer: MTLBuffer, layout: GeneratedBarsLayout, resolution: Int }
 
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
@@ -20,17 +28,20 @@ final class GeneratedBarsRenderer {
 
     // Guarded by `lock`.
     private let lock = NSLock()
-    private var busy = false
+    /// Tile buffers not in use, and how many are (being drawn, waiting or with the network): three at most.
+    private var pool: [MTLBuffer] = []
+    private var outstanding = 0
+    private var running = false
+    private var waiting: Job?
     private var latest: (texture: MTLTexture, layout: GeneratedBarsLayout)?
     private var statusText = "starting"
 
     // Render queue (with the renderer's `renderLock` held).
     private var tileTarget: MTLTexture?
-    private var tileBuffer: MTLBuffer?
 
     // Only touched on `queue`.
-    private var model: GeneratedBarsModel?
-    private var modelFailed = false
+    private var models: [Int: GeneratedBarsModel] = [:]
+    private var modelsFailed: Set<Int> = []
     private var outputs: [MTLTexture] = []
     private var nextOutput = 0
     private var runMs = 0.0
@@ -50,33 +61,41 @@ final class GeneratedBarsRenderer {
     var status: String { lock.lock(); defer { lock.unlock() }; return statusText }
 
     /// The newest filled tiles for this layout, nil until the first are ready.
-    func texture(for layout: GeneratedBarsLayout) -> MTLTexture? {
+    func texture(for layout: GeneratedBarsLayout, resolution: Int = GeneratedBarsRenderer.resolution) -> MTLTexture? {
         lock.lock(); defer { lock.unlock() }
-        return latest?.layout == layout ? latest?.texture : nil
+        return latest?.layout == layout && latest?.texture.width == resolution ? latest?.texture : nil
+    }
+
+    private func recycle(_ buffer: MTLBuffer) {
+        lock.lock(); pool.append(buffer); outstanding -= 1; lock.unlock()
     }
 
     /// Draws the tiles of `rgb` for `layout` in `cmd` and has the network fill them once the GPU is done.
     /// `hud`: the HUD boxes to leave to the network as well, so the bars continue the scene and not the HUD.
-    func encode(_ rgb: MTLTexture, _ cmd: MTLCommandBuffer, layout: GeneratedBarsLayout, hud: GeneratedBarsHUDMask = .none) {
+    func encode(_ rgb: MTLTexture, _ cmd: MTLCommandBuffer, layout: GeneratedBarsLayout, hud: GeneratedBarsHUDMask = .none,
+                resolution r: Int = GeneratedBarsRenderer.resolution) {
+        let n = layout.tiles, length = r * r * n * 4
         lock.lock()
-        if busy { lock.unlock(); return }
-        busy = true
+        pool.removeAll { $0.length != length }
+        guard outstanding < 3 else { lock.unlock(); return }
+        outstanding += 1
+        let pooled = pool.popLast()
         lock.unlock()
-        func giveUp() { lock.lock(); busy = false; lock.unlock() }
-        let r = Self.resolution, n = layout.tiles
-        if tileTarget?.height != r * n {
+        guard let buffer = pooled ?? device.makeBuffer(length: length, options: .storageModeShared) else {
+            lock.lock(); outstanding -= 1; lock.unlock()
+            return
+        }
+        if tileTarget?.height != r * n || tileTarget?.width != r {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: r, height: r * n, mipmapped: false)
             d.usage = [.renderTarget, .shaderRead]
             d.storageMode = .private
             tileTarget = device.makeTexture(descriptor: d)
-            tileBuffer = device.makeBuffer(length: r * r * n * 4, options: .storageModeShared)
         }
-        guard let target = tileTarget, let buffer = tileBuffer else { giveUp(); return }
         let rpd = MTLRenderPassDescriptor()
-        rpd.colorAttachments[0].texture = target
+        rpd.colorAttachments[0].texture = tileTarget
         rpd.colorAttachments[0].loadAction = .dontCare
         rpd.colorAttachments[0].storeAction = .store
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { giveUp(); return }
+        guard let target = tileTarget, let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { recycle(buffer); return }
         var values = layout.shaderValues(resolution: r)
         enc.setRenderPipelineState(tilesPipeline)
         enc.setFragmentTexture(rgb, index: 0)
@@ -85,43 +104,66 @@ final class GeneratedBarsRenderer {
         enc.setFragmentBytes(&hudValues, length: MemoryLayout<SIMD4<Float>>.stride * hudValues.count, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
-        guard let blit = cmd.makeBlitCommandEncoder() else { giveUp(); return }
+        guard let blit = cmd.makeBlitCommandEncoder() else { recycle(buffer); return }
         blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                   sourceSize: MTLSize(width: r, height: r * n, depth: 1), to: buffer, destinationOffset: 0,
-                  destinationBytesPerRow: r * 4, destinationBytesPerImage: r * r * n * 4)
+                  destinationBytesPerRow: r * 4, destinationBytesPerImage: length)
         blit.endEncoding()
-        cmd.addCompletedHandler { [weak self] _ in
-            // `buffer` is this frame's until `busy` is cleared: no copy needed.
-            self?.queue.async { self?.fill(buffer, layout: layout) }
+        let job = Job(buffer: buffer, layout: layout, resolution: r)
+        cmd.addCompletedHandler { [weak self] _ in self?.submit(job) }
+    }
+
+    /// The GPU has drawn `job`'s tiles: to the network now, or to wait for it in place of any older ones waiting.
+    private func submit(_ job: Job) {
+        lock.lock()
+        if running {
+            if let old = waiting { pool.append(old.buffer); outstanding -= 1 }
+            waiting = job
+            lock.unlock()
+            return
         }
+        running = true
+        lock.unlock()
+        queue.async { self.run(job) }
     }
 
     /// Network queue.
-    private func fill(_ buffer: MTLBuffer, layout: GeneratedBarsLayout) {
+    private func run(_ job: Job) {
+        fill(job)
+        lock.lock()
+        pool.append(job.buffer); outstanding -= 1
+        let next = waiting
+        waiting = nil
+        if next == nil { running = false }
+        lock.unlock()
+        if let next { queue.async { self.run(next) } }
+    }
+
+    /// Network queue.
+    private func fill(_ job: Job) {
+        let buffer = job.buffer, layout = job.layout, resolution = job.resolution
         func finish(_ text: String? = nil) {
-            lock.lock()
-            if let text { statusText = text }
-            busy = false
-            lock.unlock()
+            guard let text else { return }
+            lock.lock(); statusText = text; lock.unlock()
         }
-        if model == nil, !modelFailed {
+        if models[resolution] == nil, !modelsFailed.contains(resolution) {
             do {
-                guard let url = GeneratedBarsModel.bundledURL(resolution: Self.resolution) else {
-                    modelFailed = true
-                    log("SpatialFill", "generated bars: no MI-GAN model in this build (scripts/spatial-fill/migan/setup.sh)")
-                    return finish("no model in this build")
+                guard let url = GeneratedBarsModel.bundledURL(resolution: resolution) else {
+                    modelsFailed.insert(resolution)
+                    log("SpatialFill", "generated bars: no MI-GAN \(resolution) model in this build (scripts/spatial-fill/migan/setup.sh)")
+                    return finish("no MI-GAN \(resolution) model in this build")
                 }
                 let start = CACurrentMediaTime()
                 // The GPU: 10 ms a run against 16 on the Neural Engine, and "all" picks a slower mix of the two.
-                model = try GeneratedBarsModel(contentsOf: url, computeUnits: .cpuAndGPU)
-                log("SpatialFill", String(format: "generated bars: MI-GAN %d loaded in %.1f s", Self.resolution, CACurrentMediaTime() - start))
+                models[resolution] = try GeneratedBarsModel(contentsOf: url, computeUnits: .cpuAndGPU)
+                log("SpatialFill", String(format: "generated bars: MI-GAN %d loaded in %.1f s", resolution, CACurrentMediaTime() - start))
             } catch {
-                modelFailed = true
+                modelsFailed.insert(resolution)
                 log("SpatialFill", "generated bars: the model didn't load: \(error.localizedDescription)")
                 return finish("model didn't load")
             }
         }
-        guard let model else { return finish() }
+        guard let model = models[resolution] else { return finish() }
         let r = model.resolution, n = layout.tiles
         let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: r * r * n * 4)
         // Before the network overwrites its input: how much the picture beside the bars has changed.
@@ -138,8 +180,8 @@ final class GeneratedBarsRenderer {
         smoother.apply(to: bytes)
         kept = kept * 0.95 + Double(smoother.lastKeep) * 0.05
 
-        // Three textures in turn: the one being written is never one a pass still in flight reads.
-        if outputs.isEmpty {
+        // Four textures in turn: the one being written is never one a pass still in flight reads.
+        if outputs.first?.width != r {
             let d = MTLTextureDescriptor()
             d.textureType = .type2DArray
             d.pixelFormat = .rgba8Unorm
@@ -147,9 +189,9 @@ final class GeneratedBarsRenderer {
             d.mipmapLevelCount = Int(log2(Double(r))) + 1
             d.usage = [.shaderRead, .renderTarget]   // a render target so that its mips can be generated
             d.storageMode = .shared
-            outputs = (0..<3).compactMap { _ in device.makeTexture(descriptor: d) }
+            outputs = (0..<4).compactMap { _ in device.makeTexture(descriptor: d) }
         }
-        guard outputs.count == 3, let cmd = commandQueue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return finish() }
+        guard outputs.count == 4, let cmd = commandQueue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return finish() }
         let out = outputs[nextOutput]
         nextOutput = (nextOutput + 1) % outputs.count
         for k in 0..<n {
@@ -167,7 +209,6 @@ final class GeneratedBarsRenderer {
             self.lock.lock()
             self.latest = (out, layout)
             self.statusText = text
-            self.busy = false
             self.lock.unlock()
         }
         cmd.commit()

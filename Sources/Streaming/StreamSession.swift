@@ -519,7 +519,7 @@ final class StreamSession: ObservableObject {
         renderer?.scaling = settings.scaling
         renderer?.spatialFill = settings.spatialFill
         renderer?.spatialFillStyle = settings.spatialFillStyle
-        renderer?.spatialFillHUD = settings.spatialFillHUD
+        renderer?.spatialFillHUD = settings.spatialFill.isGenerated ? settings.spatialFillGeneratedHUD : settings.spatialFillHUD
         renderer?.upscaler = settings.upscaler
         renderer?.deband = settings.deband
         renderer?.sharpness = settings.sharpness

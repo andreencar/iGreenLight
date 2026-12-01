@@ -561,6 +561,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         // Generated bars: the picture as Fit has it, whatever the Scaling setting, and a network paints the bars.
         let generated = fills && config.spatialFill.isGenerated
             ? GeneratedBarsLayout(expansion: expansion, sourceAspect: sw / sh, vertical: vertical, tiles: config.spatialFill == .generated2 ? 2 : 1) : nil
+        let generatedResolution = config.spatialFill == .generatedFine ? GeneratedBarsRenderer.fineResolution : GeneratedBarsRenderer.resolution
         if fills, generated == nil {
             if config.spatialFill.isSmart {
                 let name = config.spatialFill == .smartAlt ? "smart (alt analysis)" : "smart"
@@ -577,6 +578,13 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             } else {
                 let pano = PanoramicWarp(expansion: expansion)
                 warp = SpatialFillMapping(lut: pano.lut, vertical: vertical)
+                // With HUD protection: the same curve from the tracker, and its HUD table while a HUD is on screen.
+                if config.spatialFillHUD {
+                    lock.lock(); let latest = smartMapping; lock.unlock()
+                    if let latest, abs(latest.expansion - expansion) < 1e-3, latest.mode == .panoramic, latest.mapping.vertical == vertical {
+                        warp = latest.mapping
+                    }
+                }
                 warpLabel = String(format: "spatial fill%@ ×%.2f (centre ×%.2f, edge ×%.2f)", vertical ? " vertical" : "", pano.expansion, pano.centreStretch, pano.edgeStretch)
             }
         }
@@ -601,6 +609,11 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             if fills, config.spatialFill.isSmart, let rgb = rgbTexture {
                 analyse(rgb, lumaPlane: lastLumaPlane, cmd, at: tickTime, expansion: expansion, vertical: vertical, mode: config.spatialFill,
                         style: config.spatialFillStyle, hud: config.spatialFillHUD)
+            } else if fills, config.spatialFill == .panoramic, config.spatialFillHUD, let rgb = rgbTexture {
+                // Panoramic keeps its fixed curve; the analysis only looks for the HUD. The HUD table's shape is
+                // Balanced's: the Smart style setting isn't offered in this mode.
+                analyse(rgb, lumaPlane: nil, cmd, at: tickTime, expansion: expansion, vertical: vertical, mode: .panoramic,
+                        style: .balanced, hud: true)
             }
             lastLumaPlane = nil
             if let generated, let rgb = rgbTexture {
@@ -611,7 +624,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
                             style: config.spatialFillStyle, hud: true, bars: generated)
                     lock.lock(); if let h = generatedHUD, h.layout == generated { mask = h.mask }; lock.unlock()
                 }
-                generatedBars.encode(rgb, cmd, layout: generated, hud: mask)
+                generatedBars.encode(rgb, cmd, layout: generated, hud: mask, resolution: generatedResolution)
             }
         }
         guard let rgb = rgbTexture, let drawable = nextDrawable() else {
@@ -622,7 +635,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
 
         // Ambient bars: only when Fit leaves at least a pixel of bar. Updated per decoded frame (and once when just enabled).
         // Generated bars take their place once the first are ready; until then, and without the model, the glow.
-        let generatedTiles = generated.flatMap { generatedBars.texture(for: $0) }
+        let generatedTiles = generated.flatMap { generatedBars.texture(for: $0, resolution: generatedResolution) }
         let wantAmbient = warp == nil && generatedTiles == nil && config.ambient && (config.scaling == .fit || generated != nil) && (dw - cw >= 1 || dh - ch >= 1)
         if !wantAmbient { ambientPrimed = false }
         else if frame != nil || !ambientPrimed { updateAmbient(from: rgb, cmd, at: tickTime) }
@@ -866,7 +879,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
                        vertical: Bool, mode: SpatialFillMode, style: SpatialFillStyle, hud: Bool) {
         let start = CACurrentMediaTime()
         if tracker == nil || trackerKey.map({ $0.0 != style || $0.1 != hud || $0.2 != mode || $0.3 != vertical }) ?? true {
-            tracker = SpatialFillTracker(params: style.params, hud: hud)
+            tracker = SpatialFillTracker(params: style.params, hud: hud, fixed: mode == .panoramic)
             trackerKey = (style, hud, mode, vertical)
         }
         guard let tracker else { return }

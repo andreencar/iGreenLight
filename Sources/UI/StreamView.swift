@@ -133,6 +133,7 @@ struct StreamView: View {
             .onChange(of: settings.spatialFill) { session.applySettings() }
             .onChange(of: settings.spatialFillStyle) { session.applySettings() }
             .onChange(of: settings.spatialFillHUD) { session.applySettings() }
+            .onChange(of: settings.spatialFillGeneratedHUD) { session.applySettings() }
             .onChange(of: settings.edrExpansion) { session.applySettings() }
             .onChange(of: settings.framePacing) { session.applySettings() }
             .onChange(of: settings.drawOnArrival) { session.applySettings() }
@@ -366,7 +367,7 @@ struct StreamView: View {
             Text("path: \(s.path)")
             Text("server video: \(s.serverSize ?? "-")  requested: \(settings.requestedSize.width)x\(settings.requestedSize.height)")
             Text("upscale: \(s.upscale)  [\(settings.scaling.rawValue)]")
-            if settings.spatialFill.isSmart || settings.spatialFill.isGenerated { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
+            if settings.spatialFill.isSmart || settings.spatialFill.isGenerated || (settings.spatialFill == .panoramic && settings.spatialFillHUD) { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
             if let note = s.frameRateNote { Text("protect frame rate: \(note)").foregroundStyle(.orange) }
             if let note = s.sharpenNote { Text("adaptive: \(note)") }
             Text("render cost: \(session.renderer?.timingSummary ?? "-")")
@@ -490,10 +491,12 @@ struct StreamMenu: View {
                         XboxChoiceRow(id: "menu-spatialfill", title: "Spatial Fill (experimental)", options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
                         if settings.spatialFill.isSmart {
                             XboxChoiceRow(id: "menu-spatialfill-style", title: "Spatial Fill style", options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
+                        }
+                        if settings.spatialFill.isSmart || settings.spatialFill == .panoramic {
                             XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD's shape", isOn: $settings.spatialFillHUD)
                         }
                         if settings.spatialFill.isGenerated {
-                            XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD out of the bars", isOn: $settings.spatialFillHUD)
+                            XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD out of the bars", isOn: $settings.spatialFillGeneratedHUD)
                         }
                         if settings.spatialFillCapture {
                             XboxRow(id: "menu-capture", title: captureLabel, action: captureTestFrame) { Image(systemName: "camera").foregroundStyle(Xbox.secondaryText) }

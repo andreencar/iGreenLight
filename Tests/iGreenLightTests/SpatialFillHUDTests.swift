@@ -66,4 +66,35 @@ import Testing
         // The HUD panel's columns keep their true shape.
         #expect(abs(m.sourceX(0.05, 0.1) - r * 0.05) < 0.003)
     }
+
+    /// Panoramic with HUD protection: the main table is the fixed curve whatever the picture shows, and the HUD
+    /// table comes in while a HUD is on screen and goes again after it.
+    @Test func aFixedTrackerKeepsThePanoramicCurveAndProtectsTheHUD() {
+        let t = SpatialFillTracker(params: SpatialFillStyle.balanced.params, fixed: true)
+        let r = SpatialFillLUT.expansion(sourceAspect: 16.0 / 9, screenAspect: 2560.0 / 1080)
+        let pano = PanoramicWarp(expansion: r).lut
+        for i in 0..<60 { t.update(luma: Self.frame(shift: i * 2, hud: false), at: Double(i) / 60, expansion: r) }
+        #expect(t.mapping.lut == pano && t.mapping.hudLUT == nil)
+        #expect(t.cuts == 0)
+        for i in 60..<240 { t.update(luma: Self.frame(shift: i * 2, hud: true), at: Double(i) / 60, expansion: r) }
+        let m = t.mapping
+        #expect(m.lut == pano, "the curve doesn't follow the picture")
+        #expect(m.hudLUT != nil && m.rows.allSatisfy { $0 > 0.9 })
+        #expect(abs(m.sourceX(0.05, 0.1) - r * 0.05) < 0.003, "the panel's columns keep their true shape")
+        #expect(abs(pano.sourceX(0.05) - r * 0.05) > 0.01, "which the curve alone doesn't give")
+        for i in 240..<420 { t.update(luma: Self.frame(shift: i * 2, hud: false), at: Double(i) / 60, expansion: r) }
+        #expect(t.mapping.hudLUT == nil, "released with the HUD")
+    }
+
+    /// The same on a 16:10 screen, where the fill is along the height and the tracker sees the picture on its side.
+    @Test func aFixedTrackerProtectsTheHUDOnATallerScreen() {
+        let t = SpatialFillTracker(params: SpatialFillStyle.balanced.params, fixed: true)
+        let r = SpatialFillLUT.verticalExpansion(sourceAspect: 16.0 / 9, screenAspect: 16.0 / 10)
+        for i in 0..<180 { t.update(luma: Self.frame(shift: i * 2, hud: true).transposed(), at: Double(i) / 60, expansion: r) }
+        let m = t.mapping
+        #expect(m.lut == PanoramicWarp(expansion: r).lut)
+        #expect(m.hudLUT != nil)
+        // The panel is at the top: 5 % down the screen is the picture's r × 5 %.
+        #expect(abs(m.sourceX(0.05, 0.1) - r * 0.05) < 0.003)
+    }
 }

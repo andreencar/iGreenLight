@@ -58,6 +58,9 @@ final class SpatialFillTracker {
     private var following = false
     /// HUD protection (`SpatialFillHUD`); nil when switched off.
     let hud: SpatialFillHUD?
+    /// Panoramic with HUD protection: the main table is the fixed Panoramic curve and the picture's content has
+    /// no say (flat importance, no cuts to follow); only the HUD is looked for, and its table blended in.
+    let fixed: Bool
     private var hudShown: SpatialFillLUT?
     private var hudFollowing = false
     private var hudRows = [Float](repeating: 0, count: SpatialFillMapping.rowCount)
@@ -69,10 +72,11 @@ final class SpatialFillTracker {
     private(set) var cuts = 0
 
     init(params: SpatialFillParams = SpatialFillStyle.balanced.params, temporal: SpatialFillTemporalParams = SpatialFillTemporalParams(),
-         hud: Bool = true) {
+         hud: Bool = true, fixed: Bool = false) {
         self.params = params
         self.temporal = temporal
         self.hud = hud ? SpatialFillHUD() : nil
+        self.fixed = fixed
     }
 
     /// New style: start over from the next frame (a deliberate change may jump).
@@ -94,10 +98,16 @@ final class SpatialFillTracker {
     /// detection instead of the pixels.
     @discardableResult
     func update(luma: LumaImage, at t: Double, expansion r: Double, cells: [SpatialFillCellFeature]? = nil) -> SpatialFillLUT {
-        let hist = Self.histogram(luma)
         let dt = lastTime.map { min(max(t - $0, 0), 0.25) } ?? 0
         lastTime = t
         if abs(r - expansion) > 1e-3 { expansion = r; reset(); lastTime = t }   // window resized: start over
+        if fixed {
+            if shown == nil { shown = PanoramicWarp(expansion: r).lut; importance = .flat(bins: params.bins) }
+            lut = shown!
+            updateHUD(luma, dt: dt, expansion: r, gradient: luma.sobelMagnitude(), cells: cells)
+            return lut
+        }
+        let hist = Self.histogram(luma)
 
         var cut = false
         if let prev = previous, let ph = previousHistogram, prev.width == luma.width, prev.height == luma.height {

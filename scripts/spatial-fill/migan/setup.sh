@@ -31,4 +31,5 @@ for r in 256 512; do
 done
 xcrun coremlcompiler compile MIGAN256.mlpackage "$root/Models" >/dev/null
 xcrun coremlcompiler compile MIGAN512.mlpackage "$work" >/dev/null
+cp -R "$work/MIGAN512.mlmodelc" "$root/Models/"   # the app's "finer" mode
 echo "Models/MIGAN256.mlmodelc is ready: build the app (xcodegen generate first if Models/ is new)."
