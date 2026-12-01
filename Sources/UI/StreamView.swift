@@ -64,7 +64,7 @@ struct StreamView: View {
     // The body is split into `layers` and three groups of modifiers: as one expression it is more than the Swift
     // compiler in Xcode 26 will type-check.
     var body: some View {
-        platformBehaviour(settingsBehaviour(inputBehaviour(layers)))
+        platformBehaviour(pictureSettingsBehaviour(settingsBehaviour(inputBehaviour(layers))))
     }
 
     private var layers: some View {
@@ -130,6 +130,11 @@ struct StreamView: View {
             .onChange(of: settings.deband) { session.applySettings() }
             .onChange(of: settings.sharpness) { session.applySettings() }
             .onChange(of: settings.ambientBars) { session.applySettings() }
+    }
+
+    /// Apart from `settingsBehaviour`: one chain of all of them takes the compiler too long to type-check.
+    private func pictureSettingsBehaviour(_ view: some View) -> some View {
+        view
             .onChange(of: settings.spatialFill) { session.applySettings() }
             .onChange(of: settings.spatialFillStyle) { session.applySettings() }
             .onChange(of: settings.spatialFillHUD) { session.applySettings() }
