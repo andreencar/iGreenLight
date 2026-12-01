@@ -6,6 +6,9 @@ import AppKit
 enum StreamWindow {
     nonisolated(unsafe) static weak var current: NSWindow?
 }
+extension Notification.Name {
+    static let toggleStreamControls = Notification.Name("toggleStreamControls")
+}
 #else
 import GameController
 #endif
@@ -48,6 +51,11 @@ struct StreamView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showStats = AppSettings.shared.showStats
     @State private var isFullScreen = false
+    #if os(macOS)
+    @State private var showControls = false
+    @State private var pointerMoving = false
+    @State private var pointerOverControlsButton = false
+    #endif
     /// The options panel (sliders button, or both sticks clicked on a controller).
     @State private var menuOpen = false
     #if os(iOS)
@@ -75,7 +83,9 @@ struct StreamView: View {
                 Color.black
                 if let renderer = session.renderer {
                     #if os(macOS)
-                    MetalVideoView(renderer: renderer, onClick: { session.mouse.capture() })
+                    MetalVideoView(renderer: renderer, hidesCursorWhenIdle: isFullScreen && !showControls && !pointerOverControlsButton && !menuOpen && session.dialog == nil,
+                                   onPointerActivity: { pointerMoving = $0 },
+                                   onClick: { session.mouse.capture() })
                     #else
                     MetalVideoView(renderer: renderer)
                     #endif
@@ -90,6 +100,10 @@ struct StreamView: View {
             if controlsOnSide { sideControls } else { floatingControls }
             #else
             floatingControls
+            if isFullScreen, settings.mouseStreamControls, session.phase == .streaming, !showControls,
+               !menuOpen, session.dialog == nil, pointerMoving || pointerOverControlsButton {
+                mouseControlsButton
+            }
             #endif
             if showStats, session.phase == .streaming { statsOverlay }
             if settings.diagnosticsEnabled, settings.diagnosticsOverlay, session.phase == .streaming, !session.diagnosticsLines.isEmpty { diagnosticsOverlay }
@@ -157,11 +171,14 @@ struct StreamView: View {
         view
             .ignoresSafeArea()
             .background(WindowAccessor())
+            .onReceive(NotificationCenter.default.publisher(for: .toggleStreamControls)) { _ in
+                if isFullScreen, StreamWindow.current?.isKeyWindow == true { showControls.toggle() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { n in
                 if (n.object as? NSWindow) === StreamWindow.current { isFullScreen = true; StreamWindow.current?.toolbar?.isVisible = false }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { n in
-                if (n.object as? NSWindow) === StreamWindow.current { isFullScreen = false }
+                if (n.object as? NSWindow) === StreamWindow.current { isFullScreen = false; showControls = false }
             }
     }
     #else
@@ -286,8 +303,44 @@ struct StreamView: View {
         #endif
     }
 
+    #if os(macOS)
+    private var mouseControlsButton: some View {
+        Button {
+            pointerOverControlsButton = false
+            showControls = true
+        } label: {
+            Label("Show Stream Controls", systemImage: "chevron.down")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 32, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.white)
+        .streamControlsGlass()
+        .environment(\.colorScheme, .dark)
+        .onHover { pointerOverControlsButton = $0 }
+        .onDisappear { pointerOverControlsButton = false }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    #endif
+
     var floatingControls: some View {
-        HStack(spacing: 14) { streamControls }
+        #if os(macOS)
+        let controlsVisible = !isFullScreen || session.phase != .streaming || showControls
+        #endif
+        return HStack(spacing: 14) {
+            #if os(macOS)
+            if isFullScreen, showControls, settings.mouseStreamControls, session.phase == .streaming {
+                Button { showControls = false } label: {
+                    Label("Hide Stream Controls", systemImage: "chevron.up")
+                }
+                .help("Hide stream controls (⌃⌘O)")
+            }
+            #endif
+            streamControls
+        }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .menuStyle(.borderlessButton)
@@ -301,6 +354,9 @@ struct StreamView: View {
             .padding(.vertical, 8)
             .streamControlsGlass()
             .environment(\.colorScheme, .dark)
+            .opacity(controlsVisible ? 1 : 0)
+            .allowsHitTesting(controlsVisible)
+            .accessibilityHidden(!controlsVisible)
             .padding(10)
             // Windowed, the traffic lights sit in this corner (hidden title bar); start to their right.
             .padding(.leading, isFullScreen ? 0 : 70)
@@ -571,30 +627,60 @@ struct MetalVideoView: UIViewRepresentable {
 /// MTKView host for the Metal renderer.
 struct MetalVideoView: NSViewRepresentable {
     let renderer: MetalVideoRenderer
+    var hidesCursorWhenIdle = false
     /// A click on the picture (mouse-and-keyboard mode captures the pointer with it).
+    var onPointerActivity: (Bool) -> Void = { _ in }
     var onClick: () -> Void = {}
     func makeNSView(context: Context) -> MTKView {
         let v = StreamMTKView()
         v.onClick = onClick
+        v.onPointerActivity = onPointerActivity
+        v.hidesCursorWhenIdle = hidesCursorWhenIdle
         renderer.configure(v)
         return v
     }
-    func updateNSView(_ nsView: MTKView, context: Context) { (nsView as? StreamMTKView)?.onClick = onClick }
+    func updateNSView(_ nsView: MTKView, context: Context) {
+        guard let view = nsView as? StreamMTKView else { return }
+        view.onClick = onClick
+        view.onPointerActivity = onPointerActivity
+        view.hidesCursorWhenIdle = hidesCursorWhenIdle
+    }
 }
 
 final class StreamMTKView: MTKView {
+    var onPointerActivity: (Bool) -> Void = { _ in }
     var onClick: () -> Void = {}
+    var hidesCursorWhenIdle = false
+    private var pointerIdle: Timer?
     override var acceptsFirstResponder: Bool { true }
     override func mouseDown(with event: NSEvent) { onClick() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
+        schedulePointerIdle()
     }
-    override func mouseMoved(with event: NSEvent) { NSCursor.setHiddenUntilMouseMoves(true) }
+    override func mouseMoved(with event: NSEvent) {
+        onPointerActivity(true)
+        schedulePointerIdle()
+    }
+
+    private func schedulePointerIdle() {
+        pointerIdle?.invalidate()
+        guard window?.isKeyWindow == true else { return }
+        pointerIdle = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onPointerActivity(false)
+                guard self.hidesCursorWhenIdle, let window = self.window, window.isKeyWindow,
+                      self.bounds.contains(self.convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
+                NSCursor.setHiddenUntilMouseMoves(true)
+            }
+        }
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 }
 

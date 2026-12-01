@@ -96,6 +96,9 @@ struct SettingsView: View {
                                   isOn: $settings.drawOnArrival)
                     #if os(macOS)
                     XboxToggleRow(id: "set-fullscreen", title: "Start streams in full screen", isOn: $settings.startFullscreen)
+                    XboxToggleRow(id: "set-mouse-stream-controls", title: "Show full-screen controls with the mouse",
+                                  detail: "Move the pointer to reveal a button in the upper-left corner. Click it to open the controls.",
+                                  isOn: $settings.mouseStreamControls)
                     #endif
                     XboxToggleRow(id: "set-stats", title: "Show stats overlay by default", isOn: $settings.showStats)
                 }

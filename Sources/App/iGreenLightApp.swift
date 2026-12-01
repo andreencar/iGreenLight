@@ -77,6 +77,10 @@ struct iGreenLightApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Show Log") { Platform.reveal(Log.shared.logFileURL) }
             }
+            CommandGroup(after: .toolbar) {
+                Button("Toggle Stream Controls") { NotificationCenter.default.post(name: .toggleStreamControls, object: nil) }
+                    .keyboardShortcut("o", modifiers: [.control, .command])
+            }
         }
 
         WindowGroup("Stream", id: "stream", for: StreamTarget.self) { $target in

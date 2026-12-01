@@ -161,6 +161,9 @@ final class AppSettings: ObservableObject {
     /// Remote Play only: the controller is paired to the console itself, so the app is just the screen. It
     /// registers no gamepad with the console and sends the game no input.
     @AppStorage("controllerOnConsole") var controllerOnConsole = false
+    #if os(macOS)
+    @AppStorage("mouseStreamControls") var mouseStreamControls = true
+    #endif
     @AppStorage("showStats") var showStats = false
     @AppStorage("consoleAddressCandidate") var consoleAddressCandidate = true
     @AppStorage("xhomeRegionOverride") var xhomeRegionOverride = ""
