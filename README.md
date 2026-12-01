@@ -15,7 +15,7 @@ Xbox Remote Play and Xbox Cloud Gaming in a real Apple app: Swift, Metal and Met
 ![Platforms: macOS 15+, iOS 18+](https://img.shields.io/badge/platforms-macOS%2015%2B%20%7C%20iOS%2018%2B-lightgrey.svg)
 [![Stars](https://img.shields.io/github/stars/andreencar/iGreenLight?style=social)](https://github.com/andreencar/iGreenLight/stargazers)
 
-[**Get it on iPhone or iPad**](#installing-on-iphone-or-ipad) · [**Build it for Mac**](#on-the-mac) · [Features](#everything-it-does) · [Setup and reference](docs/SETUP.md) · [Contributing](#contributing)
+[**Get it on iPhone or iPad**](#installing-on-iphone-or-ipad) · [**Get it on the Mac**](#on-the-mac) · [Features](#everything-it-does) · [Setup and reference](docs/SETUP.md) · [Contributing](#contributing)
 
 <br>
 
@@ -85,17 +85,19 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
-## New in 0.4.0
+## New in 0.5.0
 
-Remote Play away from home. The app now tells the console its public address and sends its connection details the
-way the official client does, so a stream can start over mobile data or someone else's Wi-Fi, where earlier
-versions never connected. New in [0.4.0](https://github.com/andreencar/iGreenLight/releases/latest) too: a request
-that loses its connection while the session starts is sent once more instead of ending the attempt.
+A Mac download. [0.5.0](https://github.com/andreencar/iGreenLight/releases/latest) is the first release with a
+ready-made Mac app: a `.dmg` signed with a Developer ID and notarized by Apple, so it opens like any other app.
+
+Spatial Fill (experimental). On a screen wider than the stream (21:9, 32:9, a wide window), or a little taller, the
+picture can fill the screen instead of leaving bars: the middle keeps its true shape, the HUD stays rigid and
+readable, and the stretch goes to the sides. It is under Settings → Experimental: Spatial Fill and in the stream
+menu; how it works is in [docs/SPATIAL_FILL.md](docs/SPATIAL_FILL.md).
 
 > [!NOTE]
-> Some networks, mobile carriers above all, give every connection a different public address (symmetric NAT). There
-> the console can only be reached if your router forwards UDP port 9002 to it; the app now says so when that is why a
-> connection failed.
+> Spatial Fill is off by default and still changing. If it misbehaves on your setup, turn it off and
+> [tell us](https://github.com/andreencar/iGreenLight/issues).
 
 ## Get it
 
@@ -117,7 +119,13 @@ Requires iOS 18 or later.
 
 ### On the Mac
 
-There is no Mac download yet: build it from source, which takes one command on an Apple silicon Mac with Xcode 26 or later.
+1. Download `iGreenLight-<version>.dmg` from [Releases](https://github.com/andreencar/iGreenLight/releases).
+2. Open it and drag iGreenLight to Applications.
+
+The app is signed with a Developer ID and notarized by Apple, so it opens without a warning. Requires macOS 15 or
+later on an Apple silicon Mac.
+
+To build it from source instead, one command on a Mac with Xcode 26 or later:
 
 ```bash
 xcodebuild -project iGreenLight.xcodeproj -scheme iGreenLight -configuration Debug -derivedDataPath build build
@@ -127,8 +135,7 @@ xcodebuild -project iGreenLight.xcodeproj -scheme iGreenLight -configuration Deb
 open build/Build/Products/Debug/iGreenLight.app
 ```
 
-Requires macOS 15 or later. Building for your own iPhone, signing, tests and everything else is in
-[**Setup and reference**](docs/SETUP.md).
+Building for your own iPhone, signing, tests and everything else is in [**Setup and reference**](docs/SETUP.md).
 
 ## Questions
 

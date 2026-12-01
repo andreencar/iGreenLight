@@ -8,6 +8,13 @@ The `.ipa` is **unsigned**: it will not install by itself. Install it with a sid
 your own Apple ID, such as AltStore, SideStore or Sideloadly. See
 [Installing on iPhone or iPad](https://github.com/andreencar/iGreenLight#installing-on-iphone-or-ipad) in the README.
 
-Requires iOS 18 or later. There is no Mac download; build the Mac app from source.
+Requires iOS 18 or later.
+
+### Installing on the Mac
+
+Open the `.dmg` and drag iGreenLight to Applications. It is signed with a Developer ID and notarized by Apple, so it
+opens without a warning. Requires macOS 15 or later on an Apple silicon Mac.
+
+The `.dmg` is added a few minutes after the release appears, once it has been notarized.
 
 The licences of the software inside the app are shown under Settings → About.
