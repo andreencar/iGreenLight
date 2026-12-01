@@ -85,9 +85,9 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
-## New in 0.5.0
+## New in 0.5.1
 
-A Mac download. [0.5.0](https://github.com/andreencar/iGreenLight/releases/latest) is the first release with a
+A Mac download. [0.5.1](https://github.com/andreencar/iGreenLight/releases/latest) is the first release with a
 ready-made Mac app: a `.dmg` signed with a Developer ID and notarized by Apple, so it opens like any other app.
 
 Spatial Fill (experimental). On a screen wider than the stream (21:9, 32:9, a wide window), or a little taller, the
