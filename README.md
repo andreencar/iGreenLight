@@ -85,23 +85,24 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
-## New in 0.6.0
+## New in 0.6.1
 
-Frame generation (experimental). A game that runs at 30 fps can be shown at 60: between every two real pictures the
-app makes one up, on the device, with Apple's low-latency frame interpolation. The real frames are shown untouched.
-Three modes trade speed for sharpness: Fast makes the extra frame at 720p and scales it up, Balanced makes it at
-about 1080p in four tiles, Sharp at full size in four tiles. It is under Settings → Experimental: Frame generation
-and in the stream menu, and it needs macOS 26 or iOS 26.
+Frame generation (experimental) is smoother and no longer tied to 30 fps. It fills in whenever the game runs below
+60 fps, whatever its rate, and times every frame by the stream's own timestamps instead of by when it happened to
+arrive: a late or lost frame no longer breaks the rhythm, and on a 120 Hz display the frames land exactly two
+refreshes apart. A game whose repeated frames the encoder touched up is now recognised as running below 60.
+
+Four modes trade speed for sharpness: Fastest makes the extra frame at 576p and scales it up, Fast at 720p, Balanced
+at three quarters of the stream's size in four tiles, Sharp at full size in four tiles. It is under Settings →
+Experimental: Frame generation and in the stream menu, and it needs macOS 26 or iOS 26.
 
 > [!NOTE]
-> Frame generation is off by default and new. It only steps in while the game is a steady 30 fps, it shows each real
-> frame half a frame later (about 17 ms), and it turns itself off if the device can't keep up. If it misbehaves on
-> your setup, turn it off and [tell us](https://github.com/andreencar/iGreenLight/issues).
+> Frame generation is off by default and new. It shows each real frame later (half a frame, the time the generated
+> one takes, and what late frames from the network need), and it turns itself off if the device can't keep up. If
+> it misbehaves on your setup, turn it off and [tell us](https://github.com/andreencar/iGreenLight/issues).
 
-Mouse aim: a shorter speed window that adapts, separate vertical and aiming speeds, and fast flicks that carry.
-
-On the Mac, the controls over the stream fade away when the mouse has been still for a few seconds and come back
-when it moves. How long is under Settings; it can also be turned off.
+Also since 0.5: mouse aim with a shorter, adaptive speed window, separate vertical and aiming speeds and fast flicks
+that carry; and on the Mac, controls over the stream that fade away when the mouse is still.
 
 ## Get it
 
