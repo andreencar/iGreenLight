@@ -5,25 +5,27 @@ import CoreVideo
 /// ones. The real frames are shown as they are; what the modes differ in is how the made-up one is computed.
 /// See `FrameGenerator`.
 enum FrameGeneration: String, CaseIterable, Identifiable, Codable {
-    case off, fast, balanced, sharp
+    case off, fastest, fast, balanced, sharp
     var id: String { rawValue }
     var label: String {
         switch self {
         case .off: "Off"
-        case .fast: "30 → 60 fps, fast (generated at 720p)"
-        case .balanced: "30 → 60 fps, balanced (generated at 1080p, in tiles)"
-        case .sharp: "30 → 60 fps, sharp (full size, in tiles)"
+        case .fastest: "Up to 60 fps, fastest (generated at 576p)"
+        case .fast: "Up to 60 fps, fast (generated at 720p)"
+        case .balanced: "Up to 60 fps, balanced (generated at 75 % size, in tiles)"
+        case .sharp: "Up to 60 fps, sharp (full size, in tiles)"
         }
     }
 }
 
 /// How one picture is cut up for the interpolator, which takes at most 1280×720 at a time.
 ///
-/// Fast: the whole picture, scaled down to fit, in one pass. Sharp: a picture that doesn't fit is cut into
+/// Fast: the whole picture, scaled down to fit, in one pass. Fastest: the same at no more than 1024×576,
+/// which takes the interpolator about half as long. Sharp: a picture that doesn't fit is cut into
 /// 2×2 tiles that overlap, each interpolated by itself and cross-faded where they meet; a 1080p picture is
-/// cut without scaling, a 1440p one has its tiles scaled to about 95 %. Balanced: the same four tiles, each
-/// no larger than a quarter of a 1080p picture needs, so a 1440p picture is generated at about 1080p (a
-/// 1080p one in one pass takes the interpolator 86 ms; in four tiles, 15) and a 1080p one as in Sharp.
+/// cut without scaling, a 1440p one has its tiles scaled to about 95 %. Balanced: the same four tiles at
+/// three quarters of their size, whatever the picture's: a 1440p picture is generated at about 1080p, a
+/// 1080p one at about 810p, for a little over half of what Sharp costs.
 struct FrameGenPlan: Hashable {
     /// A part of the source picture, in its pixels.
     struct Tile: Hashable { var x, y, width, height: Int }
@@ -31,8 +33,10 @@ struct FrameGenPlan: Hashable {
     /// The most the interpolator takes, long side by short side (measured: 1296×736 and 1280×800 are refused,
     /// 1920×1080 is taken but needs 86 ms a frame on an M1 Max against 5.5 ms for 1280×720).
     static let maxLong = 1280, maxShort = 720
-    /// Balanced's tiles: what a 1920×1080 picture is cut into.
-    static let balancedLong = 1024, balancedShort = 576
+    /// Fastest's one pass.
+    static let fastestLong = 1024, fastestShort = 576
+    /// Balanced's tiles, as a share of the picture's own scale.
+    static let balancedScale = 0.75
     /// How far a tile reaches past the middle of the picture, in source pixels: neighbours overlap by twice this.
     /// The interpolator is unsure of itself near the edge of what it is given: with 32, small text in the
     /// overlap came out garbled; with 64 it doesn't.
@@ -50,20 +54,22 @@ struct FrameGenPlan: Hashable {
         let capW = width >= height ? Self.maxLong : Self.maxShort, capH = width >= height ? Self.maxShort : Self.maxLong
         func down16(_ v: Double) -> Int { max(16, Int(v) / 16 * 16) }
         func up16(_ v: Int) -> Int { (v + 15) / 16 * 16 }
-        if width <= capW, height <= capH {
+        let small = mode == .fastest
+        let oneW = small ? (width >= height ? Self.fastestLong : Self.fastestShort) : capW, oneH = small ? (width >= height ? Self.fastestShort : Self.fastestLong) : capH
+        if width <= oneW, height <= oneH {
             // Fits as it is: one pass at the picture's own size, in either mode.
             tileWidth = width; tileHeight = height
             tiles = [Tile(x: 0, y: 0, width: width, height: height)]
-        } else if mode == .fast {
-            let s = min(Double(capW) / Double(width), Double(capH) / Double(height))
+        } else if mode == .fast || mode == .fastest {
+            let s = min(Double(oneW) / Double(width), Double(oneH) / Double(height))
             tileWidth = down16(Double(width) * s + 0.5); tileHeight = down16(Double(height) * s + 0.5)
             tiles = [Tile(x: 0, y: 0, width: width, height: height)]
         } else {
             // Each tile: half the picture and a little more, in multiples of 16 (other sizes run at half the speed).
             let rw = min(width, up16(width / 2 + Self.reach))
             let rh = min(height, up16(height / 2 + Int((Double(Self.reach) * Double(height) / Double(width)).rounded())))
-            let long = mode == .balanced ? Self.balancedLong : Self.maxLong, short = mode == .balanced ? Self.balancedShort : Self.maxShort
-            tileWidth = min(rw, width >= height ? long : short); tileHeight = min(rh, width >= height ? short : long)
+            let scale = mode == .balanced ? Self.balancedScale : 1
+            tileWidth = min(down16(Double(rw) * scale), capW); tileHeight = min(down16(Double(rh) * scale), capH)
             tiles = [0, height - rh].flatMap { y in [0, width - rw].map { x in Tile(x: x, y: y, width: rw, height: rh) } }
         }
     }
@@ -131,34 +137,123 @@ struct FrameSignature: Equatable {
     }
 }
 
-/// Decides whether the stream is, right now, a steady 30 fps game: the only case in which a frame is generated.
-/// It is told of every frame that isn't a repeat; a 60 fps game, a menu that stands still and a game that
-/// stutters all fail the test, and their frames are then shown untouched and without delay.
+/// Tells the repeats of a game below 60 fps from its new pictures, when they are not exact copies.
+///
+/// A 30 fps game in a 60 fps stream sends every picture twice, but the second is often not the first bit
+/// for bit: the encoder spends the frame on touching the picture up, and with a noisy picture or a tight
+/// bitrate that moves far more samples than `FrameSignature.Difference.isRepeat` allows. What stays true is
+/// the rhythm: every other frame changes little and the ones between change a lot. So the change is tracked
+/// separately for the stream's even and odd frames, and a frame is a repeat when its half of the stream
+/// changes much less than the other half, and it does itself.
+struct RepeatRhythm {
+    private var last: UInt32?
+    private var slot = 0
+    /// How much the picture lately changed on even and on odd frames (mean codes), and when each was last fed.
+    private(set) var change = [0.0, 0.0]
+    private var fed = [Int.min / 2, Int.min / 2]
+
+    /// A frame arrived that differs from the one before it by `difference`. True when it is that picture again.
+    mutating func isRepeat(rtp: UInt32, difference: FrameSignature.Difference) -> Bool {
+        defer { last = rtp }
+        if let last {
+            let ticks = Int32(truncatingIfNeeded: rtp &- last)
+            guard FrameCadence.moving.contains(ticks) else { self = RepeatRhythm(); return difference.isRepeat }
+            slot += max(1, Int((Double(ticks) / Double(FrameCadence.slot)).rounded()))
+        }
+        let mine = slot & 1, other = 1 - mine
+        change[mine] = fed[mine] < slot - 8 ? difference.mean : change[mine] * 0.75 + difference.mean * 0.25
+        fed[mine] = slot
+        if difference.isRepeat { return true }
+        // The other half has to be there (a stream of new pictures only has one half) and to be moving.
+        guard fed[other] >= slot - 4, change[other] > 0.05 else { return false }
+        return change[mine] < change[other] * 0.3 && difference.mean < change[other] * 0.5
+    }
+}
+
+/// Decides whether frames are being generated right now: while the game runs below the stream's 60 fps.
+/// It is told of every frame that isn't a repeat, and goes by the step from one to the next.
+///
+/// No rate is asked for: 30 fps, 40, 20, a game that wavers between them, a frame the stream lost. Whatever
+/// the step, the frames are shown by their timestamps (`FrameClock`) and a longer step has a generated
+/// picture in its last sixtieth of a second. Starting and stopping each move the whole timeline, so
+/// neither is done lightly: a few long steps to start, half a second of 60 fps to stop. A step that is no
+/// step at all (the picture stood still, the stream stalled) stops it at once.
 struct FrameCadence {
-    /// Steps between new pictures that count as 30 fps, in 90 kHz RTP ticks (3000 is exact).
-    static let step: ClosedRange<Int32> = 2550...3450
-    /// This many good steps in a row before generation starts; one bad step stops it.
+    /// One frame of the stream, in 90 kHz RTP ticks.
+    static let slot: Int32 = 1500
+    /// From here on a step is long: there is room for a generated frame in it.
+    static let long: Int32 = 2550
+    /// Steps a moving picture takes: from a 60 fps frame to an eighth of a second.
+    static let moving: ClosedRange<Int32> = 1200...11_250
+    /// This many more long steps than short ones before generation starts.
     static let needed = 4
+    /// This many short steps in a row end it.
+    static let shortToStop = 30
 
     private var last: UInt32?
-    private var good = 0
-    /// Seconds between the last two new pictures, while `isSteady`.
-    private(set) var interval = 0.0
-    var isSteady: Bool { good >= Self.needed }
+    private var longs = 0
+    private var shorts = 0
+    private(set) var isSteady = false
+    /// The last step, in RTP ticks.
+    private(set) var ticks: Int32 = 0
 
-    /// A new picture with this RTP timestamp arrived. True when a frame should be generated before it.
+    /// A new picture with this RTP timestamp arrived. True while frames are being generated.
     mutating func newPicture(rtp: UInt32) -> Bool {
         defer { last = rtp }
         guard let last else { return false }
-        let ticks = Int32(truncatingIfNeeded: rtp &- last)
-        if Self.step.contains(ticks) {
-            good += 1
-            interval = Double(ticks) / 90_000
+        ticks = Int32(truncatingIfNeeded: rtp &- last)
+        guard Self.moving.contains(ticks) else {
+            isSteady = false; longs = 0; shorts = 0
+            return false
+        }
+        if ticks >= Self.long {
+            longs = min(longs + 1, Self.needed); shorts = 0
+            if longs >= Self.needed { isSteady = true }
         } else {
-            good = 0
+            longs = max(longs - 1, 0); shorts += 1
+            if shorts >= Self.shortToStop { isSteady = false }
         }
         return isSteady
     }
 
     mutating func reset() { self = FrameCadence() }
+}
+
+/// When to show a frame, going by its RTP timestamp and not by when it happened to arrive.
+///
+/// Frames reach the app unevenly (the network holds one back, the next is on its heels), and shown as they
+/// arrive the 60 fps rhythm would be as uneven. The clock keeps track of how early a frame can arrive
+/// (`arrived` answers when this one would have, at best) and of how late they have lately been (`margin`);
+/// a frame shown at the first plus the second is on time whenever it is no later than its recent
+/// neighbours. The margin rises at once and falls slowly, so the timeline moves by a fraction of a
+/// millisecond a frame instead of jumping.
+struct FrameClock {
+    /// The most the clock waits for late frames; a frame later than this is shown late.
+    static let maxMargin = 0.033
+
+    private var baseRTP: UInt32?
+    private var base = 0.0
+    /// Seconds a frame is held so that late ones are still on time.
+    private(set) var margin = 0.0
+
+    /// A new picture arrived at `time`. The answer is when it would have arrived with no delay on the way.
+    mutating func arrived(rtp: UInt32, at time: Double) -> Double {
+        guard let start = baseRTP else { baseRTP = rtp; base = time; return time }
+        var seconds = Double(Int32(truncatingIfNeeded: rtp &- start)) / 90_000
+        if abs(seconds) > 600 {
+            // Keep the distance small, the timestamp being 32 bits.
+            base += seconds; baseRTP = rtp; seconds = 0
+        }
+        let offset = time - seconds
+        if offset < base {
+            base = offset
+            margin *= 0.99
+        } else {
+            let late = offset - base
+            // The two clocks drift apart slowly: follow, a little.
+            base += late * 0.01
+            margin = max(min(late, Self.maxMargin), margin * 0.99)
+        }
+        return base + seconds
+    }
 }

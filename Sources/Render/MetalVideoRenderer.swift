@@ -67,6 +67,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let at: CFTimeInterval
         /// Made by `FrameGenerator`, not sent by the console.
         var generated = false
+        /// When the display should show it, when `FrameGenerator` has given it a place in its rhythm.
+        var presentAt: CFTimeInterval?
     }
 
     /// Everything that can be set from outside, read as one snapshot per pass.
@@ -184,7 +186,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             pending = nil
         }
     }
-    /// Experimental: show a steady 30 fps game at 60 with generated frames in between (`FrameGenerator`).
+    /// Experimental: show a game that runs below 60 fps at up to 60, with generated frames in between (`FrameGenerator`).
     var frameGeneration: FrameGeneration { get { frameGenerator.mode } set { frameGenerator.mode = newValue } }
     /// Called (on any thread) once per new frame that reached the screen: its 90 kHz RTP timestamp, when it
     /// arrived from the decoder and when the display showed it (the time it was drawn when the system reports
@@ -320,7 +322,14 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         generatedPipelineEDR = try pipeline("present_generated_fragment", .rgba16Float)
         generatedBars = GeneratedBarsRenderer(device: device, commandQueue: queue, tilesPipeline: try pipeline("spatial_fill_tiles_fragment", .rgba8Unorm))
         frameGenerator = FrameGenerator(device: device) { [weak self] out in
-            self?.submit(Arrived(frame: out.frame, rtp: out.rtp, at: out.arrivedAt, generated: out.generated), at: CACurrentMediaTime())
+            guard let self else { return }
+            // Shown a fixed time after it is passed on: the time drawing it takes (nineteen times in twenty)
+            // and a little. The display shows a frame at a refresh of its own, and which one a frame makes
+            // is otherwise luck (one done just before a refresh, the next just after: a refresh too few for
+            // one, one too many for the other). Asked to show each at its time, it keeps them as far apart
+            // as they were passed on.
+            let lead = min(0.012, max(0.003, (self.timing.p95Total ?? 6.5) / 1000 + 0.0015))
+            self.submit(Arrived(frame: out.frame, rtp: out.rtp, at: out.arrivedAt, generated: out.generated, presentAt: out.presentAt.map { $0 + lead }), at: CACurrentMediaTime())
         }
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -732,7 +741,13 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             }
         }
         if let presentedHook { Self.whenPresented(drawable, cmd) { _ in presentedHook() } }
-        cmd.present(drawable)
+        // A frame with a time of its own is shown at the first refresh from then on: on a 120 Hz display that
+        // keeps frames meant to be 16.7 ms apart exactly two refreshes apart, whenever each was done drawing.
+        if let at = item?.presentAt, at > CACurrentMediaTime(), at < CACurrentMediaTime() + 0.05 {
+            cmd.present(drawable, atTime: at)
+        } else {
+            cmd.present(drawable)
+        }
         if frame != nil {
             cmd.addCompletedHandler { [timing] cb in
                 timing.add(gpu: (cb.gpuEndTime - cb.gpuStartTime) * 1000, total: (CACurrentMediaTime() - encodeStart) * 1000, label: label)
@@ -1268,7 +1283,7 @@ final class FrameTiming: @unchecked Sendable {
     private let lock = NSLock()
     private var gpu: [Double] = [], total: [Double] = []
     private(set) var summary = "-"
-    private var windowGPU: Double?, windowTotal: Double?
+    private var windowGPU: Double?, windowTotal: Double?, windowP95: Double?
 
     func add(gpu g: Double, total t: Double, label: String) {
         lock.lock(); defer { lock.unlock() }
@@ -1276,7 +1291,7 @@ final class FrameTiming: @unchecked Sendable {
         guard gpu.count >= 120 else { return }
         func avg(_ a: [Double]) -> Double { a.reduce(0, +) / Double(a.count) }
         let sorted = total.sorted()
-        windowGPU = avg(gpu); windowTotal = avg(total)
+        windowGPU = avg(gpu); windowTotal = avg(total); windowP95 = sorted[Int(Double(sorted.count) * 0.95)]
         summary = String(format: "gpu %.2f ms (max %.2f), encode→done %.2f ms (p95 %.2f)",
                          avg(gpu), gpu.max() ?? 0, avg(total), sorted[Int(Double(sorted.count) * 0.95)])
         log("Timing", "\(label): \(summary)")
@@ -1284,6 +1299,9 @@ final class FrameTiming: @unchecked Sendable {
     }
 
     var current: String { lock.lock(); defer { lock.unlock() }; return summary }
+    /// What nineteen frames in twenty took from the start of encoding to the GPU being done, in ms, in the
+    /// last full window; nil until the first one closes.
+    var p95Total: Double? { lock.lock(); defer { lock.unlock() }; return windowP95 }
     /// Average GPU ms per frame of the last full window; nil until the first one closes.
     var recentGPU: Double? { lock.lock(); defer { lock.unlock() }; return windowGPU }
     var recentTotal: Double? { lock.lock(); defer { lock.unlock() }; return windowTotal }

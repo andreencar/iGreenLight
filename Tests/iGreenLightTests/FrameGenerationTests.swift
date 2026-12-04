@@ -49,33 +49,92 @@ import WebRTC
         #expect(Double(big.tileWidth) / Double(big.tiles[0].width) > 0.95)
     }
 
-    @Test func balancedGeneratesA1440pPictureAt1080p() throws {
+    @Test func fastestIsOneSmallerPass() throws {
+        let hd = try #require(FrameGenPlan(width: 1920, height: 1080, mode: .fastest))
+        #expect(hd.tiles == [FrameGenPlan.Tile(x: 0, y: 0, width: 1920, height: 1080)])
+        #expect(hd.tileWidth == 1024 && hd.tileHeight == 576)
+        let big = try #require(FrameGenPlan(width: 2560, height: 1440, mode: .fastest))
+        #expect(big.tiles.count == 1 && big.tileWidth == 1024)
+        // A picture that small already is generated as it is.
+        #expect(FrameGenPlan(width: 960, height: 540, mode: .fastest)?.unscaled == true)
+    }
+
+    @Test func balancedGeneratesAtThreeQuartersOfThePicturesSize() throws {
+        // The same tiles as Sharp, each at 75 % of the picture's own scale, in multiples of 16.
         let big = try #require(FrameGenPlan(width: 2560, height: 1440, mode: .balanced))
         #expect(big.tiles == FrameGenPlan(width: 2560, height: 1440, mode: .sharp)?.tiles)
-        #expect(big.tileWidth == 1024 && big.tileHeight == 576)
-        // A 1080p picture already fits those tiles: the same as Sharp.
-        #expect(FrameGenPlan(width: 1920, height: 1080, mode: .balanced)?.tileWidth == FrameGenPlan(width: 1920, height: 1080, mode: .sharp)?.tileWidth)
-        #expect(FrameGenPlan(width: 1920, height: 1080, mode: .balanced)?.unscaled == true)
+        #expect(big.tileWidth == 1008 && big.tileHeight == 576)
+        let hd = try #require(FrameGenPlan(width: 1920, height: 1080, mode: .balanced))
+        #expect(hd.tiles == FrameGenPlan(width: 1920, height: 1080, mode: .sharp)?.tiles)
+        #expect(hd.tileWidth == 768 && hd.tileHeight == 432 && !hd.unscaled)
+        // A picture that fits in one pass is generated as it is, in every mode.
+        #expect(FrameGenPlan(width: 1280, height: 720, mode: .balanced)?.unscaled == true)
     }
 
     // MARK: When to generate
 
-    @Test func onlyASteady30FpsPictureIsGeneratedFor() {
+    @Test func framesAreGeneratedWhileTheGameIsBelow60Fps() {
         var cadence = FrameCadence()
         var rtp: UInt32 = 0xFFFF_F000   // across the 32-bit wrap
         var answers: [Bool] = []
         for _ in 0..<8 { answers.append(cadence.newPicture(rtp: rtp)); rtp &+= 3000 }
         #expect(answers == [false, false, false, false, true, true, true, true])
-        #expect(abs(cadence.interval - 1.0 / 30) < 1e-6)
-        // A 60 fps step ends it at once, and it takes a run of good steps to start again.
-        rtp &-= 1500
-        answers = [cadence.newPicture(rtp: rtp)]
-        for _ in 0..<4 { rtp &+= 3000; answers.append(cadence.newPicture(rtp: rtp)) }
-        #expect(answers == [false, false, false, false, true])
-        // So does a stutter: a picture that stayed for three frames instead of two.
-        rtp &+= 4500
-        let afterStutter = cadence.newPicture(rtp: rtp)
-        #expect(!afterStutter)
+        // Uneven steps, a lost frame, another rate: all the same to it.
+        rtp &-= 3000
+        answers = []
+        for step in [4500, 1500, 6000, 3000, 2250, 2250, 4500, 9000] as [UInt32] { rtp &+= step; answers.append(cadence.newPicture(rtp: rtp)) }
+        #expect(!answers.contains(false))
+        #expect(cadence.ticks == 9000)
+        // Half a second of 60 fps ends it; a few 60 fps frames don't.
+        answers = []
+        for _ in 0..<FrameCadence.shortToStop { rtp &+= 1500; answers.append(cadence.newPicture(rtp: rtp)) }
+        #expect(answers.dropLast() .allSatisfy { $0 } && answers.last == false)
+        // And a 60 fps game with a slow frame now and then doesn't start it.
+        answers = []
+        for i in 0..<60 { rtp &+= i % 5 == 0 ? 3000 : 1500; answers.append(cadence.newPicture(rtp: rtp)) }
+        #expect(!answers.contains(true))
+        // A picture that stood still for a while is no step to fill.
+        for _ in 0..<6 { rtp &+= 3000; _ = cadence.newPicture(rtp: rtp) }
+        #expect(cadence.isSteady)
+        rtp &+= 45_000
+        let afterAPause = cadence.newPicture(rtp: rtp)
+        #expect(!afterAPause)
+    }
+
+    @Test func aRepeatThatTheEncoderTouchedUpIsStillARepeat() {
+        typealias D = FrameSignature.Difference
+        // A 30 fps game in a 60 fps stream: new pictures change a lot, their repeats a little (but far more
+        // than an exact copy would).
+        var rhythm = RepeatRhythm()
+        var rtp: UInt32 = 0xFFFF_F000
+        var answers: [Bool] = []
+        for i in 0..<60 {
+            let new = i % 2 == 0
+            answers.append(rhythm.isRepeat(rtp: rtp, difference: D(changed: new ? 0.6 : 0.08, mean: new ? 9 + Double(i % 5) : 1.2)))
+            rtp &+= 1500
+        }
+        let settled = Array(answers[8...])
+        #expect(settled.enumerated().allSatisfy { $0.element == ($0.offset % 2 == 1) }, "\(settled)")
+        // A lost frame doesn't turn the two around.
+        rtp &+= 1500
+        answers = []
+        for i in 0..<20 {
+            let new = i % 2 == 1
+            answers.append(rhythm.isRepeat(rtp: rtp, difference: D(changed: new ? 0.6 : 0.08, mean: new ? 10 : 1.2)))
+            rtp &+= 1500
+        }
+        #expect(answers.enumerated().allSatisfy { $0.element == ($0.offset % 2 == 0) }, "\(answers)")
+        // A 60 fps game: every frame changes about as much, and none is a repeat.
+        var sixty = RepeatRhythm()
+        answers = (0..<60).map { sixty.isRepeat(rtp: UInt32($0) * 1500, difference: D(changed: 0.5, mean: 4 + Double($0 % 3))) }
+        #expect(!answers.contains(true))
+        // A 30 fps stream without repeats: there is no other half to compare with.
+        var thirty = RepeatRhythm()
+        answers = (0..<30).map { thirty.isRepeat(rtp: UInt32($0) * 3000, difference: D(changed: 0.5, mean: 6)) }
+        #expect(!answers.contains(true))
+        // An exact copy is a repeat whatever the rhythm.
+        let exact = thirty.isRepeat(rtp: 30 * 3000, difference: D(changed: 0, mean: 0))
+        #expect(exact)
     }
 
     @Test func aRepeatedPictureAndACutAreToldApart() throws {
@@ -191,10 +250,15 @@ import WebRTC
 
     /// The whole generator on a stream as the decoder delivers it, at its real pace.
     private func run(pictureEvery repeats: Int, frames: Int) throws -> [FrameGenerator.Output] {
+        try run(pictureEvery: repeats, frames: frames, lost: [], jitter: 0).map(\.0)
+    }
+
+    /// `lost`: pictures (not frames) that never arrive. `jitter`: every other picture arrives this much late.
+    private func run(pictureEvery repeats: Int, frames: Int, lost: Set<Int>, jitter: Double) throws -> [(FrameGenerator.Output, Double)] {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let lock = NSLock()
-        var seen: [FrameGenerator.Output] = []
-        let generator = FrameGenerator(device: device) { out in lock.lock(); seen.append(out); lock.unlock() }
+        var seen: [(FrameGenerator.Output, Double)] = []
+        let generator = FrameGenerator(device: device) { out in let t = CACurrentMediaTime(); lock.lock(); seen.append((out, t)); lock.unlock() }
         generator.mode = .fast
         // A square that moves 16 px with every new picture; each picture is sent `repeats` times.
         let pictures = try (0..<8).map { try Self.frame(1280, 720, squareAt: 200 + $0 * 16) }
@@ -205,7 +269,10 @@ import WebRTC
             let picture = pictures[n % 14 < 8 ? n % 14 : 14 - n % 14]
             let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: picture), rotation: ._0, timeStampNs: Int64(i) * 16_666_667)
             frame.timeStamp = Int32(90_000 + i * 1500)
-            generator.push(frame, rtp: UInt32(90_000 + i * 1500), at: CACurrentMediaTime())
+            if !lost.contains(n) {
+                if jitter > 0, n % 2 == 1 { Thread.sleep(forTimeInterval: jitter) }
+                generator.push(frame, rtp: UInt32(90_000 + i * 1500), at: CACurrentMediaTime())
+            }
             let next = start.addingTimeInterval(Double(i + 1) / 60)
             Thread.sleep(until: next)
         }
@@ -233,6 +300,83 @@ import WebRTC
         let i = tail.count / 2 / 2 * 2
         let between = try x(tail[i]), before = try x(tail[i - 1]), after = try x(tail[i + 1])
         #expect(abs(between - (before + after) / 2) < 4 && abs(after - before) > 8, "square at \(between), neighbours \(before) and \(after)")
+    }
+
+    @Test func aLostFrameAndUnevenArrivalsDontBreakTheRhythm() throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        // Every other picture arrives 8 ms late, and picture 80 is lost on the way.
+        let seen = try run(pictureEvery: 2, frames: 240, lost: [80], jitter: 0.008)
+        let first = try #require(seen.firstIndex { $0.0.generated }, "nothing was generated")
+        let tail = Array(seen[(first + 20)...].dropLast(2))
+        #expect(tail.count > 60)
+        // Generated and real frames go on alternating, through the lost picture as well.
+        #expect(tail.enumerated().allSatisfy { $0.element.0.generated == ($0.offset % 2 == 0) }, "\(tail.map { $0.0.generated ? "g" : "r" }.joined())")
+        // One step is longer, where the picture is missing; the generated frame after it is the picture
+        // half an interval before the real one, not halfway across the gap.
+        let steps = zip(tail, tail.dropFirst()).map { Int($1.0.rtp &- $0.0.rtp) }
+        #expect(steps.filter { $0 != 1500 } == [4500], "\(steps.filter { $0 != 1500 })")
+        // And they are shown evenly, late arrivals or not.
+        let gaps = zip(tail, tail.dropFirst()).filter { $1.0.rtp &- $0.0.rtp == 1500 }.map { ($1.1 - $0.1) * 1000 }
+        let even = gaps.filter { abs($0 - 16.7) < 3 }.count
+        print(String(format: "frame pacing: %d of %d steps within 3 ms of 16.7, worst %.1f ms", even, gaps.count, gaps.map { abs($0 - 16.7) }.max() ?? 0))
+        #expect(Double(even) > Double(gaps.count) * 0.9)
+    }
+
+    @Test func theClockTimesFramesByTheirTimestampsAndWaitsForLateOnes() {
+        var clock = FrameClock()
+        // Frames 33.3 ms apart; every third arrives 10 ms late.
+        var worst = 0.0
+        for i in 0..<300 {
+            let ideal = 100 + Double(i) / 30
+            let late = i % 3 == 2 ? 0.010 : 0
+            let due = clock.arrived(rtp: 0xFFFF_0000 &+ UInt32(i) * 3000, at: ideal + late) + clock.margin
+            if i > 30 {
+                // Due no earlier than it arrived, and at the same distance from its timestamp every time.
+                #expect(due >= ideal + late - 1e-9)
+                worst = max(worst, abs(due - ideal - 0.010))
+            }
+        }
+        #expect(worst < 0.002, "timeline moved by \(worst * 1000) ms")
+        // With the network calm again, the wait shrinks.
+        for i in 300..<1200 { _ = clock.arrived(rtp: 0xFFFF_0000 &+ UInt32(i) * 3000, at: 100 + Double(i) / 30) }
+        #expect(clock.margin < 0.001)
+        // A frame later than the clock is willing to wait for doesn't move it further than that.
+        _ = clock.arrived(rtp: 0xFFFF_0000 &+ 1200 * 3000, at: 100 + 1200.0 / 30 + 0.5)
+        #expect(clock.margin <= FrameClock.maxMargin)
+    }
+
+    /// Mean luma, and mean light after the HDR highlight boost (`present_output`, luma standing in for RGB).
+    static func light(_ pb: CVPixelBuffer, peak: Double) -> (luma: Double, boosted: Double, top: Int) {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidthOfPlane(pb, 0), h = CVPixelBufferGetHeightOfPlane(pb, 0), stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
+        let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0)!.assumingMemoryBound(to: UInt8.self)
+        var table = [Double](repeating: 0, count: 256)
+        for v in 0..<256 {
+            let lin = pow(Double(v) / 255, 2.2), t = max(0, min(1, (lin - 0.5) / 0.5))
+            table[v] = lin * (1 + (peak - 1) * t * t)
+        }
+        var sum = 0.0, boosted = 0.0, top = 0
+        for r in 0..<h { for x in 0..<w { let v = Int(y[r * stride + x]); sum += Double(v); boosted += table[v]; top = max(top, v) } }
+        return (sum / Double(w * h), boosted / Double(w * h), top)
+    }
+
+    @Test func aGeneratedFrameIsAsBrightAsItsNeighbours() throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let engine = try #require(FrameInterpolationEngine(device: device))
+        for (w, h) in [(1920, 1080), (2560, 1440)] {
+            let a = try Self.frame(w, h, squareAt: 300), b = try Self.frame(w, h, squareAt: 364)
+            let real = Self.light(a, peak: 2.5)
+            for mode in [FrameGeneration.fast, .balanced, .sharp] {
+                let (mid, _) = try Self.generate(engine, a, b, mode)
+                let g = Self.light(mid, peak: 2.5)
+                print(String(format: "brightness %dx%d %@: luma real %.2f generated %.2f; HDR light real %.5f generated %.5f (%+.1f %%); top %d vs %d",
+                             w, h, mode.rawValue, real.luma, g.luma, real.boosted, g.boosted, 100 * (g.boosted / real.boosted - 1), real.top, g.top))
+                // A generated frame that is darker or brighter than its neighbours flickers at 30 Hz.
+                #expect(abs(g.luma - real.luma) < 1 && abs(g.boosted / real.boosted - 1) < 0.02)
+            }
+        }
     }
 
     @Test func a60FpsGameIsLeftAlone() throws {
@@ -327,7 +471,7 @@ import WebRTC
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
         let engine = try #require(FrameInterpolationEngine(device: device))
-        for (w, h, mode) in [(1920, 1080, FrameGeneration.fast), (1920, 1080, .sharp), (2560, 1440, .fast), (2560, 1440, .balanced), (2560, 1440, .sharp)] {
+        for (w, h, mode) in [(1920, 1080, FrameGeneration.fastest), (2560, 1440, .fastest), (1920, 1080, .fast), (1920, 1080, .balanced), (1920, 1080, .sharp), (2560, 1440, .fast), (2560, 1440, .balanced), (2560, 1440, .sharp)] {
             let frames = try (0..<4).map { try Self.frame(w, h, squareAt: w / 2 - 200 + $0 * 40) }
             var plan = try Self.generate(engine, frames[0], frames[1], mode).1
             var times: [Double] = []
