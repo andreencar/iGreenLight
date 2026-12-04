@@ -158,6 +158,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("mouseAimDeadZone") var mouseAimDeadZone = 10
     /// 0 linear, 1 boosted, 2 strong; see `MouseStick.curve(setting:)`.
     @AppStorage("mouseAimCurve") var mouseAimCurve = 0
+    /// Percent: up-and-down speed against sideways, for games that turn the camera more slowly vertically.
+    @AppStorage("mouseAimVertical") var mouseAimVertical = 100
+    /// Percent: the speed while the right mouse button (the left trigger) is held.
+    @AppStorage("mouseAimAiming") var mouseAimAiming = 100
+    /// Movement faster than the stick can show is paid out when the mouse slows; see `MouseStick.carry`.
+    @AppStorage("mouseAimCarry") var mouseAimCarry = false
     /// Remote Play only: the controller is paired to the console itself, so the app is just the screen. It
     /// registers no gamepad with the console and sends the game no input.
     @AppStorage("controllerOnConsole") var controllerOnConsole = false

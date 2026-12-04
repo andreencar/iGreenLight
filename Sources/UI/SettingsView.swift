@@ -128,6 +128,15 @@ struct SettingsView: View {
                     XboxChoiceRow(id: "set-mouseaim-dz", title: "Mouse aim dead zone compensation",
                                   detail: "How much of the stick's travel the game ignores. Raise it if slow mouse movement does nothing; lower it if the camera jumps or keeps drifting.",
                                   options: Array(stride(from: 0, through: 30, by: 5)), label: { "\($0)%" }, selection: $settings.mouseAimDeadZone)
+                    XboxChoiceRow(id: "set-mouseaim-vertical", title: "Mouse aim vertical speed",
+                                  detail: "Up and down against left and right. Most games turn the camera more slowly vertically; raise it until a circle with the mouse is a circle on screen.",
+                                  options: [50, 75, 100, 125, 150, 175, 200], label: { "\($0)%" }, selection: $settings.mouseAimVertical)
+                    XboxChoiceRow(id: "set-mouseaim-aiming", title: "Mouse aim speed while aiming",
+                                  detail: "Applies while the right mouse button (LT) is held. Lower it for steadier aim down sights; raise it if the game slows the camera a lot when aiming.",
+                                  options: [50, 60, 70, 80, 90, 100, 125, 150], label: { "\($0)%" }, selection: $settings.mouseAimAiming)
+                    XboxToggleRow(id: "set-mouseaim-carry", title: "Mouse aim finishes fast flicks",
+                                  detail: "A flick faster than the game can turn keeps the camera turning for up to a tenth of a second after the mouse slows, so it lands about where a slower one would.",
+                                  isOn: $settings.mouseAimCarry)
                     XboxToggleRow(id: "set-vibration", title: "Controller vibration", isOn: $settings.vibration)
                 }
 

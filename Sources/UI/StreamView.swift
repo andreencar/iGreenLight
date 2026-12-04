@@ -516,6 +516,8 @@ struct StreamMenu: View {
                         XboxToggleRow(id: "menu-mouseaim", title: "Mouse aims with the right stick", disabled: passive || settings.mouseKeyboard, isOn: $settings.mouseAim)
                         XboxChoiceRow(id: "menu-mouseaim-sens", title: "Mouse aim sensitivity", options: Array(1...10), label: { "\($0)" }, selection: $settings.mouseAimSensitivity)
                         XboxChoiceRow(id: "menu-mouseaim-curve", title: "Mouse aim fine movement", options: [0, 1, 2], label: { ["Linear", "Boosted", "Strong"][$0] }, selection: $settings.mouseAimCurve)
+                        XboxChoiceRow(id: "menu-mouseaim-vertical", title: "Mouse aim vertical speed", options: [50, 75, 100, 125, 150, 175, 200], label: { "\($0)%" }, selection: $settings.mouseAimVertical)
+                        XboxChoiceRow(id: "menu-mouseaim-aiming", title: "Mouse aim speed while aiming", options: [50, 60, 70, 80, 90, 100, 125, 150], label: { "\($0)%" }, selection: $settings.mouseAimAiming)
                         #if os(iOS)
                         XboxToggleRow(id: "menu-touch", title: "On-screen controls", disabled: passive, isOn: $touchControls)
                         #endif

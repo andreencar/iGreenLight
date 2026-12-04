@@ -69,6 +69,10 @@ final class MouseInput: @unchecked Sendable {
         stick.fullSpeed = MouseStick.fullSpeed(sensitivity: settings.mouseAimSensitivity)
         stick.deadZone = Float(min(50, max(0, settings.mouseAimDeadZone))) / 100
         stick.curve = MouseStick.curve(setting: settings.mouseAimCurve)
+        stick.verticalScale = Float(min(300, max(25, settings.mouseAimVertical))) / 100
+        stick.carry = settings.mouseAimCarry ? MouseStick.carryLimit : 0
+        // The right button is the left trigger, which is "aim" nearly everywhere: its own, usually slower, speed.
+        if buttons & 2 != 0 { stick.fullSpeed /= Float(min(200, max(25, settings.mouseAimAiming))) / 100 }
         let v = stick.value(at: Self.now())
         guard v.x != 0 || v.y != 0 || buttons != 0 else { return nil }
         // Once per capture: shows in the log that the mouse is reaching the gamepad.
