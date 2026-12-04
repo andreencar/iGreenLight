@@ -85,19 +85,23 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
-## New in 0.5.1
+## New in 0.6.0
 
-A Mac download. [0.5.1](https://github.com/andreencar/iGreenLight/releases/latest) is the first release with a
-ready-made Mac app: a `.dmg` signed with a Developer ID and notarized by Apple, so it opens like any other app.
-
-Spatial Fill (experimental). On a screen wider than the stream (21:9, 32:9, a wide window), or a little taller, the
-picture can fill the screen instead of leaving bars: the middle keeps its true shape, the HUD stays rigid and
-readable, and the stretch goes to the sides. It is under Settings → Experimental: Spatial Fill and in the stream
-menu; how it works is in [docs/SPATIAL_FILL.md](docs/SPATIAL_FILL.md).
+Frame generation (experimental). A game that runs at 30 fps can be shown at 60: between every two real pictures the
+app makes one up, on the device, with Apple's low-latency frame interpolation. The real frames are shown untouched.
+Three modes trade speed for sharpness: Fast makes the extra frame at 720p and scales it up, Balanced makes it at
+about 1080p in four tiles, Sharp at full size in four tiles. It is under Settings → Experimental: Frame generation
+and in the stream menu, and it needs macOS 26 or iOS 26.
 
 > [!NOTE]
-> Spatial Fill is off by default and still changing. If it misbehaves on your setup, turn it off and
-> [tell us](https://github.com/andreencar/iGreenLight/issues).
+> Frame generation is off by default and new. It only steps in while the game is a steady 30 fps, it shows each real
+> frame half a frame later (about 17 ms), and it turns itself off if the device can't keep up. If it misbehaves on
+> your setup, turn it off and [tell us](https://github.com/andreencar/iGreenLight/issues).
+
+Mouse aim: a shorter speed window that adapts, separate vertical and aiming speeds, and fast flicks that carry.
+
+On the Mac, the controls over the stream fade away when the mouse has been still for a few seconds and come back
+when it moves. How long is under Settings; it can also be turned off.
 
 ## Get it
 
