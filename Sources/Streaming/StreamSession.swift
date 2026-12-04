@@ -521,6 +521,7 @@ final class StreamSession: ObservableObject {
         renderer?.spatialFillStyle = settings.spatialFillStyle
         renderer?.spatialFillHUD = settings.spatialFill.isGenerated ? settings.spatialFillGeneratedHUD : settings.spatialFillHUD
         renderer?.upscaler = settings.upscaler
+        renderer?.frameGeneration = settings.frameGeneration
         renderer?.deband = settings.deband
         renderer?.sharpness = settings.sharpness
         renderer?.ambient = settings.ambientBars

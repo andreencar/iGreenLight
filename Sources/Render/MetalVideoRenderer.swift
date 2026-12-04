@@ -65,6 +65,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let frame: RTCVideoFrame
         let rtp: UInt32
         let at: CFTimeInterval
+        /// Made by `FrameGenerator`, not sent by the console.
+        var generated = false
     }
 
     /// Everything that can be set from outside, read as one snapshot per pass.
@@ -182,6 +184,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             pending = nil
         }
     }
+    /// Experimental: show a steady 30 fps game at 60 with generated frames in between (`FrameGenerator`).
+    var frameGeneration: FrameGeneration { get { frameGenerator.mode } set { frameGenerator.mode = newValue } }
     /// Called (on any thread) once per new frame that reached the screen: its 90 kHz RTP timestamp, when it
     /// arrived from the decoder and when the display showed it (the time it was drawn when the system reports
     /// none), both on the `CACurrentMediaTime()` clock.
@@ -201,6 +205,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         }
         lock.lock(); defer { lock.unlock() }; return smartStatus
     }
+    /// Frame generation's state for the stats overlay: whether it is generating, how, and what it costs.
+    var frameGenerationStatus: String { frameGenerator.status }
     var timingSummary: String { timing.current }
     /// Average GPU time per frame (ms) over the last reporting window of `FrameTiming`; nil until one has closed.
     var recentGPUMs: Double? { timing.recentGPU }
@@ -266,6 +272,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var loggedFirstDraw = false
     private let pacing = PacingMeter()
     private let timing = FrameTiming()
+    /// Between the decoder and `submit` while frame generation is on. Set once, in `init`.
+    private var frameGenerator: FrameGenerator!
 
     struct SetupError: LocalizedError {
         let errorDescription: String?
@@ -311,6 +319,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         generatedPipeline = try pipeline("present_generated_fragment", .bgra8Unorm)
         generatedPipelineEDR = try pipeline("present_generated_fragment", .rgba16Float)
         generatedBars = GeneratedBarsRenderer(device: device, commandQueue: queue, tilesPipeline: try pipeline("spatial_fill_tiles_fragment", .rgba8Unorm))
+        frameGenerator = FrameGenerator(device: device) { [weak self] out in
+            self?.submit(Arrived(frame: out.frame, rtp: out.rtp, at: out.arrivedAt, generated: out.generated), at: CACurrentMediaTime())
+        }
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -345,9 +356,19 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         if !loggedFirstFrame { loggedFirstFrame = true; log("Render", "first frame from WebRTC: \(frame.width)x\(frame.height) \(type(of: frame.buffer))") }
         DiagnosticsRecorder.current?.recordFrame(frame)
         let now = CACurrentMediaTime(), rtp = UInt32(bitPattern: frame.timeStamp)
-        let item = Arrived(frame: frame, rtp: rtp, at: now)
         lock.lock()
         lastArrival = now
+        lock.unlock()
+        // With frame generation on, the generator hands the frames to `submit`: the same ones, later some of
+        // them, and its own in between.
+        if frameGenerator.mode != .off { frameGenerator.push(frame, rtp: rtp, at: now) }
+        else { submit(Arrived(frame: frame, rtp: rtp, at: now), at: now) }
+    }
+
+    /// A frame to show, from the decoder thread or from `FrameGenerator`'s queues.
+    private func submit(_ item: Arrived, at now: CFTimeInterval) {
+        let rtp = item.rtp
+        lock.lock()
         var overwritten = 0, wake = false
         if paced {
             pacer.enqueue(item, rtp: rtp, at: now)
@@ -702,8 +723,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         if let item {
-            // When this frame really reaches the glass, for the pacing numbers and whoever else wants to know.
-            let presented = onFramePresented, rtp = item.rtp, arrivedAt = item.at
+            // When this frame really reaches the glass, for the pacing numbers and whoever else wants to know
+            // (who is told of the console's frames only, not of generated ones).
+            let presented = item.generated ? nil : onFramePresented, rtp = item.rtp, arrivedAt = item.at
             Self.whenPresented(drawable, cmd) { [pacing] time in
                 pacing.presented(at: time, drawn: tickTime)
                 presented?(rtp, arrivedAt, time > 0 ? time : tickTime)

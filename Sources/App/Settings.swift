@@ -124,6 +124,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("quality") var quality: StreamQuality = .p1440
     /// Keep AWDL off while a stream runs (`AWDLHold`). Does nothing until the helper is installed.
     @AppStorage("awdlOffWhileStreaming") var awdlOffWhileStreaming = true
+    /// Seconds without the mouse moving after which the controls over the stream fade out; 0 keeps them.
+    @AppStorage("controlsHideAfter") var controlsHideAfter = 3
     #endif
     @AppStorage("request1610") var request1610 = false
     @AppStorage("scaling") var scaling: ScalingMode = .fit
@@ -195,6 +197,8 @@ final class AppSettings: ObservableObject {
     /// Generated bars: leave the HUD out of what the network is given. Off by default: with it the network has
     /// more to invent beside the bar, and what it paints there has looked worse than a continued HUD.
     @AppStorage("spatialFillGeneratedHUD") var spatialFillGeneratedHUD = false
+    /// Show a steady 30 fps game at 60 fps with generated frames in between (`FrameGenerator`).
+    @AppStorage("frameGeneration") var frameGeneration: FrameGeneration = .off
     /// Adds "Capture test frame" to the stream menu, for the Spatial Fill comparison harness.
     @AppStorage("spatialFillCapture") var spatialFillCapture = false
 
@@ -214,6 +218,7 @@ final class AppSettings: ObservableObject {
          "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
          "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue, "spatialFillStyle": spatialFillStyle.rawValue, "spatialFillHUD": spatialFillHUD,
+         "frameGeneration": frameGeneration.rawValue,
          "consoleAddressCandidate": consoleAddressCandidate]
     }
 

@@ -96,6 +96,9 @@ struct SettingsView: View {
                                   isOn: $settings.drawOnArrival)
                     #if os(macOS)
                     XboxToggleRow(id: "set-fullscreen", title: "Start streams in full screen", isOn: $settings.startFullscreen)
+                    XboxChoiceRow(id: "set-controlshide", title: "Hide the controls over the stream",
+                                  detail: "The bar of buttons over the picture (and the window's close, minimise and zoom buttons) fades out when the mouse hasn't moved for this long, and comes back when it moves. It stays while the pointer is on it and while the options are open.",
+                                  options: [0, 2, 3, 5, 10], label: { $0 == 0 ? "Never" : "After \($0) seconds" }, selection: $settings.controlsHideAfter)
                     #endif
                     XboxToggleRow(id: "set-stats", title: "Show stats overlay by default", isOn: $settings.showStats)
                 }
@@ -177,6 +180,12 @@ struct SettingsView: View {
                     XboxToggleRow(id: "set-framefeedback", title: "Report frame timing to the server",
                                   detail: "Sends the timing of every displayed frame on the input channel, as the official web client does. Untested against a console: whether it changes what the console sends is unknown. Applies from the next stream.",
                                   isOn: $settings.frameTimingFeedback)
+                }
+
+                XboxSection(title: "Experimental: Frame generation") {
+                    XboxChoiceRow(id: "set-framegen", title: "Frame generation",
+                                  detail: "For games that run at 30 fps: a generated picture is shown between every two real ones, so movement looks like 60 fps. The real frames are shown untouched, but about 25 to 40 ms later, so the game responds a little more slowly; leave it off for fast games. It only acts while the picture is a steady 30 fps and steps aside for 60 fps games and menus. Fast makes the generated picture at 720p and scales it up, so every second picture is softer on a 1080p or 1440p stream. Sharp makes it at full size in four overlapping tiles, which takes about four times as long. Balanced uses the same tiles at 1080p: on a 1440p stream it sits between the two, on a 1080p stream it is the same as Sharp. Needs macOS 26 or iOS 26 and an 8-bit stream. The stats overlay shows what it is doing.",
+                                  options: FrameGeneration.allCases, label: \.label, selection: $settings.frameGeneration)
                 }
 
                 XboxSection(title: "Experimental: Spatial Fill") {

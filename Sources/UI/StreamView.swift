@@ -50,6 +50,9 @@ struct StreamView: View {
     @State private var isFullScreen = false
     /// The options panel (sliders button, or both sticks clicked on a controller).
     @State private var menuOpen = false
+    #if os(macOS)
+    @StateObject private var autoHide = ControlsAutoHide()
+    #endif
     #if os(iOS)
     /// On-screen gamepad: on while no controller is connected (if the setting allows), or toggled from the controls.
     @State private var touchControls = AppSettings.shared.touchControls && !GamepadInput.anyConnected
@@ -136,6 +139,7 @@ struct StreamView: View {
     private func pictureSettingsBehaviour(_ view: some View) -> some View {
         view
             .onChange(of: settings.spatialFill) { session.applySettings() }
+            .onChange(of: settings.frameGeneration) { session.applySettings() }
             .onChange(of: settings.spatialFillStyle) { session.applySettings() }
             .onChange(of: settings.spatialFillHUD) { session.applySettings() }
             .onChange(of: settings.spatialFillGeneratedHUD) { session.applySettings() }
@@ -157,6 +161,12 @@ struct StreamView: View {
         view
             .ignoresSafeArea()
             .background(WindowAccessor())
+            .onAppear {
+                autoHide.pointerCaptured = { [weak session] in session?.mouse.captured ?? false }
+                autoHide.start()
+            }
+            .onDisappear { autoHide.stop() }
+            .onChange(of: controlsShown) { autoHide.showWindowButtons(controlsShown) }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { n in
                 if (n.object as? NSWindow) === StreamWindow.current { isFullScreen = true; StreamWindow.current?.toolbar?.isVisible = false }
             }
@@ -301,6 +311,10 @@ struct StreamView: View {
             .padding(.vertical, 8)
             .streamControlsGlass()
             .environment(\.colorScheme, .dark)
+            .onHover { autoHide.hovering = $0 }
+            .opacity(controlsShown ? 1 : 0)
+            .allowsHitTesting(controlsShown)
+            .animation(.easeInOut(duration: 0.35), value: controlsShown)
             .padding(10)
             // Windowed, the traffic lights sit in this corner (hidden title bar); start to their right.
             .padding(.leading, isFullScreen ? 0 : 70)
@@ -318,6 +332,8 @@ struct StreamView: View {
     }
 
     #if os(macOS)
+    /// The bar is there until the stream runs, while the options are open, and for a while after the mouse moved.
+    private var controlsShown: Bool { autoHide.visible || menuOpen || session.phase != .streaming }
     private let overlayTop: CGFloat = 44, overlayFont: CGFloat = 11
     #else
     private let overlayTop: CGFloat = 40, overlayFont: CGFloat = 9
@@ -373,6 +389,7 @@ struct StreamView: View {
             Text("server video: \(s.serverSize ?? "-")  requested: \(settings.requestedSize.width)x\(settings.requestedSize.height)")
             Text("upscale: \(s.upscale)  [\(settings.scaling.rawValue)]")
             if settings.spatialFill.isSmart || settings.spatialFill.isGenerated || (settings.spatialFill == .panoramic && settings.spatialFillHUD) { Text("spatial fill: \(session.renderer?.spatialFillStatus ?? "-")") }
+            if settings.frameGeneration != .off { Text("frame generation: \(session.renderer?.frameGenerationStatus ?? "-")") }
             if let note = s.frameRateNote { Text("protect frame rate: \(note)").foregroundStyle(.orange) }
             if let note = s.sharpenNote { Text("adaptive: \(note)") }
             Text("render cost: \(session.renderer?.timingSummary ?? "-")")
@@ -506,6 +523,7 @@ struct StreamMenu: View {
                         if settings.spatialFillCapture {
                             XboxRow(id: "menu-capture", title: captureLabel, action: captureTestFrame) { Image(systemName: "camera").foregroundStyle(Xbox.secondaryText) }
                         }
+                        XboxChoiceRow(id: "menu-framegen", title: "Frame generation (experimental)", options: FrameGeneration.allCases, label: \.label, selection: $settings.frameGeneration)
                         XboxChoiceRow(id: "menu-edr", title: "HDR highlight expansion", options: EDRExpansion.allCases, label: \.label, selection: $settings.edrExpansion)
                         XboxToggleRow(id: "menu-pacing", title: "Smooth frame pacing", isOn: $settings.framePacing)
                         XboxToggleRow(id: "menu-stats", title: "Stats overlay", isOn: $showStats)
@@ -597,6 +615,56 @@ final class StreamMTKView: MTKView {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+}
+
+/// Fades the controls over the stream out when the mouse hasn't moved for a while (the "Hide the controls over
+/// the stream" setting) and brings them back when it moves. A pointer the game has captured doesn't count:
+/// there the mouse is the game's.
+final class ControlsAutoHide: ObservableObject {
+    @Published private(set) var visible = true
+    /// The pointer is on the bar: it stays.
+    var hovering = false { didSet { if hovering { show() } else { schedule() } } }
+    var pointerCaptured: () -> Bool = { false }
+    private var monitor: Any?
+    private var pending: DispatchWorkItem?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] event in
+            if let self, event.window === StreamWindow.current, !self.pointerCaptured(), abs(event.deltaX) + abs(event.deltaY) >= 1 {
+                self.show()
+                self.schedule()
+            }
+            return event
+        }
+        schedule()
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        pending?.cancel()
+        showWindowButtons(true)
+    }
+
+    /// The close, minimise and zoom buttons of a windowed stream go with the bar.
+    func showWindowButtons(_ shown: Bool) {
+        StreamWindow.current?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = shown ? 1 : 0
+    }
+
+    private func show() { if !visible { visible = true } }
+
+    private func schedule() {
+        pending?.cancel()
+        let seconds = AppSettings.shared.controlsHideAfter
+        guard seconds > 0 else { show(); return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.hovering else { return }
+            self.visible = false
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(seconds), execute: work)
     }
 }
 

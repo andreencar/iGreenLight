@@ -430,3 +430,55 @@ fragment float4 present_generated_fragment(VOut in [[stage_in]],
     }
     return present(in, tex, ambientTex, p, nullptr);
 }
+
+// MARK: Frame generation (FrameGenerator.swift)
+
+struct FrameGenCopyParams {
+    float4 rect;       // xy: origin, zw: size of the part of the source to copy, in its uv
+};
+
+// One plane of a picture (luma or interleaved chroma), or a part of it, scaled to the target: cuts a tile out
+// of a decoded frame. The values are copied as they are, whatever range they are in.
+fragment float4 framegen_copy_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]],
+                                       constant FrameGenCopyParams &p [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return tex.sample(s, p.rect.xy + in.uv * p.rect.zw);
+}
+
+struct FrameGenComposeParams {
+    float4 rect[4];    // where each tile lies in the output: xy origin, zw size, in uv
+    float4 feather;    // xy: per axis, the distance from a tile's inner edge at which its weight starts,
+                       // zw: 1 / the distance over which it then rises to 1
+    float4 count;      // x: number of tiles
+};
+
+static float framegen_weight(float2 uv, float4 rect, float4 feather) {
+    float2 local = (uv - rect.xy) / rect.zw;
+    if (any(local < 0.0) || any(local > 1.0)) return 0.0;
+    // Distance to the nearest edge of the tile, in output uv. Never quite 0, so that where only one tile
+    // covers a pixel (the picture's own border included) the weights still normalise to it.
+    float2 d = min(local, 1.0 - local) * rect.zw;
+    float2 w = clamp((d - feather.xy) * feather.zw, 1e-4, 1.0);
+    return w.x * w.y;
+}
+
+// The generated picture put back together from its tiles: where two overlap, a cross-fade that leaves out
+// the outermost pixels of each, which the interpolator had the least to go on for.
+fragment float4 framegen_compose_fragment(VOut in [[stage_in]],
+                                          texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]],
+                                          texture2d<float> t2 [[texture(2)]], texture2d<float> t3 [[texture(3)]],
+                                          constant FrameGenComposeParams &p [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    int n = int(p.count.x);
+    float4 sum = float4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < n; i++) {
+        float w = framegen_weight(in.uv, p.rect[i], p.feather);
+        if (w <= 0.0) continue;
+        float2 uv = (in.uv - p.rect[i].xy) / p.rect[i].zw;
+        float4 c = i == 0 ? t0.sample(s, uv) : i == 1 ? t1.sample(s, uv) : i == 2 ? t2.sample(s, uv) : t3.sample(s, uv);
+        sum += c * w;
+        total += w;
+    }
+    return total > 0.0 ? sum / total : t0.sample(s, in.uv);
+}
