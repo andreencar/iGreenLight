@@ -85,6 +85,12 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
+## New in 0.6.4
+
+A frame rate counter, small, at the top right of the stream (Settings, or the options over the stream): the frames a
+second the game really sends, repeated pictures not counted, and the frames a second shown once frame generation has
+added its own.
+
 ## New in 0.6.3
 
 Fixes the app quitting some ten to forty minutes into a stream with frame generation on. Apple's frame interpolator,
