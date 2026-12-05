@@ -73,34 +73,6 @@ import WebRTC
 
     // MARK: When to generate
 
-    @Test func framesAreGeneratedWhileTheGameIsBelow60Fps() {
-        var cadence = FrameCadence()
-        var rtp: UInt32 = 0xFFFF_F000   // across the 32-bit wrap
-        var answers: [Bool] = []
-        for _ in 0..<8 { answers.append(cadence.newPicture(rtp: rtp)); rtp &+= 3000 }
-        #expect(answers == [false, false, false, false, true, true, true, true])
-        // Uneven steps, a lost frame, another rate: all the same to it.
-        rtp &-= 3000
-        answers = []
-        for step in [4500, 1500, 6000, 3000, 2250, 2250, 4500, 9000] as [UInt32] { rtp &+= step; answers.append(cadence.newPicture(rtp: rtp)) }
-        #expect(!answers.contains(false))
-        #expect(cadence.ticks == 9000)
-        // Half a second of 60 fps ends it; a few 60 fps frames don't.
-        answers = []
-        for _ in 0..<FrameCadence.shortToStop { rtp &+= 1500; answers.append(cadence.newPicture(rtp: rtp)) }
-        #expect(answers.dropLast() .allSatisfy { $0 } && answers.last == false)
-        // And a 60 fps game with a slow frame now and then doesn't start it.
-        answers = []
-        for i in 0..<60 { rtp &+= i % 5 == 0 ? 3000 : 1500; answers.append(cadence.newPicture(rtp: rtp)) }
-        #expect(!answers.contains(true))
-        // A picture that stood still for a while is no step to fill.
-        for _ in 0..<6 { rtp &+= 3000; _ = cadence.newPicture(rtp: rtp) }
-        #expect(cadence.isSteady)
-        rtp &+= 45_000
-        let afterAPause = cadence.newPicture(rtp: rtp)
-        #expect(!afterAPause)
-    }
-
     @Test func aRepeatThatTheEncoderTouchedUpIsStillARepeat() {
         typealias D = FrameSignature.Difference
         // A 30 fps game in a 60 fps stream: new pictures change a lot, their repeats a little (but far more
@@ -254,6 +226,46 @@ import WebRTC
     }
 
     /// `lost`: pictures (not frames) that never arrive. `jitter`: every other picture arrives this much late.
+    /// The memory the process answers for, in MB.
+    static func footprint() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return ok == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    /// A long run must not grow: frames, tiles and textures are all given back.
+    @Test(arguments: [(1920, 1080, FrameGeneration.sharp), (1920, 1080, .fast)])
+    func aLongRunDoesNotGrow(_ w: Int, _ h: Int, _ mode: FrameGeneration) throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let lock = NSLock()
+        var generated = 0, real = 0
+        // Nothing is kept of what comes out, as the renderer keeps nothing once a frame is drawn.
+        let generator = FrameGenerator(device: device) { out in lock.lock(); if out.generated { generated += 1 } else { real += 1 }; lock.unlock() }
+        generator.mode = mode
+        let pictures = try (0..<8).map { try Self.frame(w, h, squareAt: 200 + $0 * 64) }
+        var marks: [Double] = []
+        let start = Date()
+        for i in 0..<3000 {
+            autoreleasepool {
+                let n = i / 2
+                let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pictures[n % 14 < 8 ? n % 14 : 14 - n % 14]), rotation: ._0, timeStampNs: Int64(i) * 16_666_667)
+                frame.timeStamp = Int32(90_000 + i * 1500)
+                generator.push(frame, rtp: UInt32(90_000 + i * 1500), at: CACurrentMediaTime())
+            }
+            if i >= 600, i % 600 == 0 { marks.append(Self.footprint()) }
+            Thread.sleep(until: start.addingTimeInterval(Double(i + 1) / 60))
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        marks.append(Self.footprint())
+        lock.lock(); let made = generated, passed = real; lock.unlock()
+        print("framegen memory \(w)x\(h) \(mode.rawValue): \(marks.map { String(format: "%.0f", $0) }.joined(separator: " → ")) MB, \(made) generated, \(passed) real; \(generator.status)")
+        // Every picture but the ones before the model was loaded has its generated frame.
+        #expect(made > 1350, "\(made) generated of 1500 pictures")
+        #expect((marks.last ?? 0) - (marks.first ?? 0) < 40, "grew from \(marks.first ?? 0) to \(marks.last ?? 0) MB")
+    }
+
     private func run(pictureEvery repeats: Int, frames: Int, lost: Set<Int>, jitter: Double) throws -> [(FrameGenerator.Output, Double)] {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let lock = NSLock()
@@ -481,7 +493,16 @@ import WebRTC
                 times.append((CFAbsoluteTimeGetCurrent() - t) * 1000)
             }
             times.sort()
-            print(String(format: "frame generation %dx%d %@ (%@): median %.1f ms, p95 %.1f ms", w, h, mode.rawValue, plan.summary, times[15], times[28]))
+            // And as a stream does it: one every thirtieth of a second, the GPU left alone in between.
+            var paced: [Double] = []
+            for i in 0..<30 {
+                Thread.sleep(forTimeInterval: 0.025)
+                let t = CFAbsoluteTimeGetCurrent()
+                plan = try Self.generate(engine, frames[i % 4], frames[(i + 1) % 4], mode).1
+                paced.append((CFAbsoluteTimeGetCurrent() - t) * 1000)
+            }
+            paced.sort()
+            print(String(format: "frame generation %dx%d %@ (%@): median %.1f ms, p95 %.1f ms; one every 30th of a second: median %.1f ms, p95 %.1f ms", w, h, mode.rawValue, plan.summary, times[15], times[28], paced[15], paced[28]))
         }
     }
     #endif

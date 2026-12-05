@@ -188,6 +188,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     }
     /// Experimental: show a game that runs below 60 fps at up to 60, with generated frames in between (`FrameGenerator`).
     var frameGeneration: FrameGeneration { get { frameGenerator.mode } set { frameGenerator.mode = newValue } }
+    /// Keep the GPU busy between generated frames, which makes each one two to three times faster.
+    var frameGenerationKeepsGPUAwake: Bool { get { frameGenerator.keepGPUAwake } set { frameGenerator.keepGPUAwake = newValue } }
     /// Called (on any thread) once per new frame that reached the screen: its 90 kHz RTP timestamp, when it
     /// arrived from the decoder and when the display showed it (the time it was drawn when the system reports
     /// none), both on the `CACurrentMediaTime()` clock.
@@ -338,9 +340,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     }
 
     #if os(iOS)
-    @objc private func appDidEnterBackground() { lock.lock(); suspended = true; lock.unlock() }
+    @objc private func appDidEnterBackground() { lock.lock(); suspended = true; lock.unlock(); frameGenerator.suspended = true }
     // The picture on screen may be gone after a spell in the background: have the next tick draw it again.
-    @objc private func appWillEnterForeground() { lock.lock(); suspended = false; tickKey = nil; lock.unlock() }
+    @objc private func appWillEnterForeground() { lock.lock(); suspended = false; tickKey = nil; lock.unlock(); frameGenerator.suspended = false }
     #endif
 
     func configure(_ view: MTKView) {

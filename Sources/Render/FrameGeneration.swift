@@ -170,53 +170,15 @@ struct RepeatRhythm {
     }
 }
 
-/// Decides whether frames are being generated right now: while the game runs below the stream's 60 fps.
-/// It is told of every frame that isn't a repeat, and goes by the step from one to the next.
-///
-/// No rate is asked for: 30 fps, 40, 20, a game that wavers between them, a frame the stream lost. Whatever
-/// the step, the frames are shown by their timestamps (`FrameClock`) and a longer step has a generated
-/// picture in its last sixtieth of a second. Starting and stopping each move the whole timeline, so
-/// neither is done lightly: a few long steps to start, half a second of 60 fps to stop. A step that is no
-/// step at all (the picture stood still, the stream stalled) stops it at once.
-struct FrameCadence {
-    /// One frame of the stream, in 90 kHz RTP ticks.
+/// The steps between two pictures of a stream, in 90 kHz RTP ticks, as frame generation tells them apart.
+enum FrameCadence {
+    /// One frame of the stream.
     static let slot: Int32 = 1500
     /// From here on a step is long: there is room for a generated frame in it.
     static let long: Int32 = 2550
-    /// Steps a moving picture takes: from a 60 fps frame to an eighth of a second.
+    /// Steps a moving picture takes: from a 60 fps frame to an eighth of a second. Beyond that the picture
+    /// stood still or the stream stalled, and there is nothing in between to make up.
     static let moving: ClosedRange<Int32> = 1200...11_250
-    /// This many more long steps than short ones before generation starts.
-    static let needed = 4
-    /// This many short steps in a row end it.
-    static let shortToStop = 30
-
-    private var last: UInt32?
-    private var longs = 0
-    private var shorts = 0
-    private(set) var isSteady = false
-    /// The last step, in RTP ticks.
-    private(set) var ticks: Int32 = 0
-
-    /// A new picture with this RTP timestamp arrived. True while frames are being generated.
-    mutating func newPicture(rtp: UInt32) -> Bool {
-        defer { last = rtp }
-        guard let last else { return false }
-        ticks = Int32(truncatingIfNeeded: rtp &- last)
-        guard Self.moving.contains(ticks) else {
-            isSteady = false; longs = 0; shorts = 0
-            return false
-        }
-        if ticks >= Self.long {
-            longs = min(longs + 1, Self.needed); shorts = 0
-            if longs >= Self.needed { isSteady = true }
-        } else {
-            longs = max(longs - 1, 0); shorts += 1
-            if shorts >= Self.shortToStop { isSteady = false }
-        }
-        return isSteady
-    }
-
-    mutating func reset() { self = FrameCadence() }
 }
 
 /// When to show a frame, going by its RTP timestamp and not by when it happened to arrive.

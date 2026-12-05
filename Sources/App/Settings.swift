@@ -199,6 +199,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("spatialFillGeneratedHUD") var spatialFillGeneratedHUD = false
     /// Show a steady 30 fps game at 60 fps with generated frames in between (`FrameGenerator`).
     @AppStorage("frameGeneration") var frameGeneration: FrameGeneration = .off
+    @AppStorage("frameGenerationKeepAwake") var frameGenerationKeepAwake = true
     /// Adds "Capture test frame" to the stream menu, for the Spatial Fill comparison harness.
     @AppStorage("spatialFillCapture") var spatialFillCapture = false
 
@@ -218,7 +219,7 @@ final class AppSettings: ObservableObject {
          "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
          "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue, "spatialFillStyle": spatialFillStyle.rawValue, "spatialFillHUD": spatialFillHUD,
-         "frameGeneration": frameGeneration.rawValue,
+         "frameGeneration": frameGeneration.rawValue, "frameGenerationKeepAwake": frameGenerationKeepAwake,
          "consoleAddressCandidate": consoleAddressCandidate]
     }
 

@@ -140,6 +140,7 @@ struct StreamView: View {
         view
             .onChange(of: settings.spatialFill) { session.applySettings() }
             .onChange(of: settings.frameGeneration) { session.applySettings() }
+            .onChange(of: settings.frameGenerationKeepAwake) { session.applySettings() }
             .onChange(of: settings.spatialFillStyle) { session.applySettings() }
             .onChange(of: settings.spatialFillHUD) { session.applySettings() }
             .onChange(of: settings.spatialFillGeneratedHUD) { session.applySettings() }
