@@ -148,7 +148,6 @@ struct StreamView: View {
             .onChange(of: settings.spatialFillGeneratedHUD) { session.applySettings() }
             .onChange(of: settings.edrExpansion) { session.applySettings() }
             .onChange(of: settings.framePacing) { session.applySettings() }
-            .onChange(of: settings.drawOnArrival) { session.applySettings() }
             .onChange(of: settings.chromaUpsampling) { session.applySettings() }
             .onChange(of: settings.adaptiveSharpening) { session.applySettings() }
             .onChange(of: settings.protectFrameRate) { session.applySettings() }
@@ -530,7 +529,9 @@ struct StreamMenu: View {
                         XboxChoiceRow(id: "menu-upscaler", title: "Upscaler", options: Upscaler.allCases, label: \.label, selection: $settings.upscaler)
                         XboxToggleRow(id: "menu-deband", title: "Debanding", isOn: $settings.deband)
                         XboxChoiceRow(id: "menu-sharpness", title: "Sharpening", options: Array(0...10), label: { $0 == 0 ? "Off" : "\($0)" }, selection: $settings.sharpness)
-                        XboxToggleRow(id: "menu-ambient", title: "Ambient bars", isOn: $settings.ambientBars)
+                        if settings.scaling == .fit || settings.spatialFill.isGenerated {
+                            XboxToggleRow(id: "menu-ambient", title: "Ambient bars", isOn: $settings.ambientBars)
+                        }
                         XboxChoiceRow(id: "menu-spatialfill", title: "Spatial Fill (experimental)", options: SpatialFillMode.allCases, label: \.label, selection: $settings.spatialFill)
                         if settings.spatialFill.isSmart {
                             XboxChoiceRow(id: "menu-spatialfill-style", title: "Spatial Fill style", options: SpatialFillStyle.allCases, label: \.label, selection: $settings.spatialFillStyle)
@@ -539,25 +540,28 @@ struct StreamMenu: View {
                             XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD's shape", isOn: $settings.spatialFillHUD)
                         }
                         if settings.spatialFill.isGenerated {
-                            XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD out of the bars", isOn: $settings.spatialFillGeneratedHUD)
+                            XboxToggleRow(id: "menu-spatialfill-hud", title: "Keep the HUD out of the generated bars", isOn: $settings.spatialFillGeneratedHUD)
                         }
                         if settings.spatialFillCapture {
                             XboxRow(id: "menu-capture", title: captureLabel, action: captureTestFrame) { Image(systemName: "camera").foregroundStyle(Xbox.secondaryText) }
                         }
                         XboxChoiceRow(id: "menu-framegen", title: "Frame generation (experimental)", options: FrameGeneration.allCases, label: \.label, selection: $settings.frameGeneration)
                         XboxChoiceRow(id: "menu-edr", title: "HDR highlight expansion", options: EDRExpansion.allCases, label: \.label, selection: $settings.edrExpansion)
-                        XboxToggleRow(id: "menu-pacing", title: "Smooth frame pacing", isOn: $settings.framePacing)
+                        XboxToggleRow(id: "menu-pacing", title: "Even out frame timing", disabled: settings.frameGeneration != .off, isOn: $settings.framePacing)
                         XboxToggleRow(id: "menu-stats", title: "Stats overlay", isOn: $showStats)
                         XboxToggleRow(id: "menu-framecounter", title: "Frame rate counter", isOn: $settings.frameCounter)
                         if session.target.kind == .home {
                             XboxToggleRow(id: "menu-onconsole", title: "Controller is paired to the console", isOn: $settings.controllerOnConsole)
                         }
-                        XboxToggleRow(id: "menu-mkb", title: "Mouse and keyboard", disabled: passive, isOn: $settings.mouseKeyboard)
-                        XboxToggleRow(id: "menu-mouseaim", title: "Mouse aims with the right stick", disabled: passive || settings.mouseKeyboard, isOn: $settings.mouseAim)
+                        if !passive {
+                            XboxChoiceRow(id: "menu-kbm", title: "Keyboard and mouse", options: KeyboardMouseMode.allCases, label: \.label, selection: $settings.keyboardMouse)
+                        }
+                        if !passive, settings.keyboardMouse == .mouseAim {
                         XboxChoiceRow(id: "menu-mouseaim-sens", title: "Mouse aim sensitivity", options: Array(1...10), label: { "\($0)" }, selection: $settings.mouseAimSensitivity)
                         XboxChoiceRow(id: "menu-mouseaim-curve", title: "Mouse aim fine movement", options: [0, 1, 2], label: { ["Linear", "Boosted", "Strong"][$0] }, selection: $settings.mouseAimCurve)
                         XboxChoiceRow(id: "menu-mouseaim-vertical", title: "Mouse aim vertical speed", options: [50, 75, 100, 125, 150, 175, 200], label: { "\($0)%" }, selection: $settings.mouseAimVertical)
                         XboxChoiceRow(id: "menu-mouseaim-aiming", title: "Mouse aim speed while aiming", options: [50, 60, 70, 80, 90, 100, 125, 150], label: { "\($0)%" }, selection: $settings.mouseAimAiming)
+                        }
                         #if os(iOS)
                         XboxToggleRow(id: "menu-touch", title: "On-screen controls", disabled: passive, isOn: $touchControls)
                         #endif

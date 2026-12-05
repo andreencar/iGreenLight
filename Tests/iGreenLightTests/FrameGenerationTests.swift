@@ -520,7 +520,7 @@ import WebRTC
         let settings = AppSettings.shared
         renderer.scaling = settings.scaling; renderer.upscaler = settings.upscaler; renderer.deband = settings.deband
         renderer.sharpness = settings.sharpness; renderer.edr = settings.edrExpansion; renderer.framePacing = settings.framePacing
-        renderer.drawOnArrival = settings.drawOnArrival; renderer.chromaUpsampling = settings.chromaUpsampling
+        renderer.chromaUpsampling = settings.chromaUpsampling
         renderer.frameGeneration = mode
         renderer.frameGenerationKeepsGPUAwake = settings.frameGenerationKeepAwake
         renderer.frameCounter.enabled = true
@@ -685,7 +685,7 @@ import WebRTC
         let settings = AppSettings.shared
         renderer.scaling = settings.scaling; renderer.upscaler = settings.upscaler; renderer.deband = settings.deband
         renderer.sharpness = settings.sharpness; renderer.edr = settings.edrExpansion; renderer.framePacing = settings.framePacing
-        renderer.drawOnArrival = settings.drawOnArrival; renderer.chromaUpsampling = settings.chromaUpsampling
+        renderer.chromaUpsampling = settings.chromaUpsampling
         renderer.frameGeneration = .fast
         renderer.frameGenerationKeepsGPUAwake = settings.frameGenerationKeepAwake
         renderer.frameCounter.enabled = true

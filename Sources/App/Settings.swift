@@ -56,6 +56,21 @@ enum EDRExpansion: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// What a keyboard and mouse do during a stream. One choice in Settings, kept in the three switches it replaced
+/// (`keyboardAsGamepad`, `mouseAim`, `mouseKeyboard`), so what was stored before still means the same.
+enum KeyboardMouseMode: String, CaseIterable, Identifiable {
+    case off, gamepad, mouseAim, native
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .off: "Not used"
+        case .gamepad: "Keyboard plays as a controller"
+        case .mouseAim: "Keyboard and mouse play as a controller"
+        case .native: "Sent to the game as keyboard and mouse"
+        }
+    }
+}
+
 // MARK: Experimental (Diagnostics) settings
 
 enum VideoCodecPreference: String, CaseIterable, Identifiable, Codable {
@@ -144,11 +159,19 @@ final class AppSettings: ObservableObject {
     @AppStorage("holdResolution") var holdResolution = true
     /// Show frames on an even cadence from a short queue (`FramePacer`); costs about half a stream frame of latency.
     @AppStorage("framePacing") var framePacing = false
-    /// Unpaced only: draw each frame when the decoder delivers it instead of at the next display tick.
-    @AppStorage("drawOnArrival") var drawOnArrival = true
     @AppStorage("startFullscreen") var startFullscreen = true
     @AppStorage("locale") var locale = "en-US"
     @AppStorage("vibration") var vibration = true
+    /// The keyboard and mouse choice, over the three switches below. `mouseKeyboard` wins over `mouseAim`, which
+    /// wins over `keyboardAsGamepad`, as the input code reads them.
+    var keyboardMouse: KeyboardMouseMode {
+        get { mouseKeyboard ? .native : mouseAim ? .mouseAim : keyboardAsGamepad ? .gamepad : .off }
+        set {
+            keyboardAsGamepad = newValue != .off
+            mouseAim = newValue == .mouseAim
+            mouseKeyboard = newValue == .native
+        }
+    }
     @AppStorage("keyboardAsGamepad") var keyboardAsGamepad = true
     /// Send the keyboard and mouse to the game as themselves instead of mapping the keyboard to a gamepad.
     @AppStorage("mouseKeyboard") var mouseKeyboard = false
@@ -218,7 +241,7 @@ final class AppSettings: ObservableObject {
          "sdkProfile": sdkProfile.rawValue, "codecPreference": codecPreference.rawValue, "codecOnlyPreferred": codecOnlyPreferred,
          "maxVideoBitrateKbps": maxVideoBitrateKbps, "requestedSize": "\(requestedSize.width)x\(requestedSize.height)",
          "request1610": request1610, "reportedDisplaySize": reportedDisplaySize.rawValue, "upscaler": upscaler.rawValue, "deband": deband, "sharpness": sharpness, "ambientBars": ambientBars, "edrExpansion": edrExpansion.rawValue, "holdResolution": holdResolution, "framePacing": framePacing,
-         "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
+         "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
          "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue, "spatialFillStyle": spatialFillStyle.rawValue, "spatialFillHUD": spatialFillHUD,
          "frameGeneration": frameGeneration.rawValue, "frameGenerationKeepAwake": frameGenerationKeepAwake, "frameCounter": frameCounter,

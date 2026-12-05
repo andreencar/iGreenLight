@@ -78,9 +78,9 @@ and put your team ID there; that file is not in git.
 * Data channels `control`, `input`, `message` and `chat`: handshake, `dimensionschanged`, transactions
   (server disconnect, message dialogs).
 * Rendering: CVPixelBuffer (NV12) is converted from YUV to RGB in Metal, upscaled with MetalFX Spatial, and drawn as fit, zoom or stretch.
-* Input: GameController pads (up to 4) with rumble through CoreHaptics. The keyboard can act as a virtual gamepad.
-  Mouse-and-keyboard mode (Settings → Input, or the stream menu; experimental) sends the keyboard and mouse to the game as
-  themselves (`Sources/Input/MouseInput.swift`): on the Mac, click the picture to capture the pointer and press ⌘ to release it.
+* Input: GameController pads (up to 4) with rumble through CoreHaptics. One setting, "Keyboard and mouse" (Settings → Input, or the stream menu), says what
+  those do: nothing, the keyboard as a controller, keyboard and mouse as a controller with the mouse on the right
+  stick (experimental), or both sent to the game as themselves (experimental; `Sources/Input/MouseInput.swift`): on the Mac, click the picture to capture the pointer and press ⌘ to release it.
   View+Menu together act as the Xbox button.
 * Audio is played by libwebrtc's CoreAudio device module on the Mac (see the iPhone section for iOS).
 * Mac on Wi-Fi: AWDL (AirDrop, AirPlay, Handoff) is kept off while a stream runs, because it makes the radio leave the
@@ -93,14 +93,13 @@ and put your team ID there; that file is not in git.
   comes in, the app asks the console for a keyframe, at most once a second.
 * Settings: quality (720p / 720p HQ / 1080p / 1080p HQ / 1440p; on Remote Play the console is asked for that resolution, on cloud
   gaming it picks the server profile through the device-info OS `android` / `windows` / `tizen`; 720p HQ is the tier the
-  VideoToolbox ML upscaler can take to 1080p, and on cloud gaming it uses the 720p profile), an experimental 16:10
-  request, scaling mode, upscaler (off, MetalFX Spatial, or VideoToolbox ML + MetalFX), debanding, sharpening, ambient bars in the
+  VideoToolbox ML upscaler can take to 1080p, and on cloud gaming it uses the 720p profile), scaling mode, upscaler (off, MetalFX Spatial, or VideoToolbox ML + MetalFX), debanding, sharpening, ambient bars in the
   letterbox, HDR highlight expansion, region override, and a stats overlay.
-* Picture settings that are on by default: "Draw frames as they arrive" (a frame is drawn when it is decoded instead of
-  at the display's next refresh), "Sharper colour edges" (colour, which the video carries at half resolution, is rebuilt
-  along the brightness edges), "Adaptive sharpening" (while the stream is heavily compressed the sharpening is eased
+* A frame is drawn when it is decoded instead of at the display's next refresh; there is no setting for it.
+  Picture settings that are on by default: "Sharper colour edges" (colour, which the video carries at half resolution, is rebuilt
+  along the brightness edges), "Sharpen less while the stream is blocky" (while the stream is heavily compressed the sharpening is eased
   off and the debanding strengthened, judged from the quantiser the decoder reports; a decoder that reports none leaves
-  the sharpening as set) and "Protect frame rate" (the upscaler steps down while the device is hot or the GPU needs more than about
+  the sharpening as set) and "Lower the upscaler when the device is hot or slow" (the upscaler steps down while the device is hot or the GPU needs more than about
   60% of a frame, and back up after a longer healthy period). The stats overlay shows when either of the last two is
   holding something back.
 * Settings → Experimental: Transport, all off by default and **untested against a console**: offer video retransmission
