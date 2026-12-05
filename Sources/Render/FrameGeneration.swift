@@ -220,13 +220,19 @@ struct FrameClock {
     }
 }
 
-/// How many new pictures a second the game sends, and how many frames a second are shown once the generated
-/// ones are added, over the last two seconds. Fed from the decoder's thread and the frame generator's.
+/// How many of the game's new pictures a second reach the display, and how many frames a second do once the
+/// generated ones are added, over the last two seconds. Nothing is counted before the display says it showed
+/// it. Fed from the decoder's thread (what arrived) and from the display's callbacks (what was shown).
 final class FrameCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var isOn = false
     private var signature: FrameSignature?
     private var rhythm = RepeatRhythm()
+    /// Which picture each frame that arrived lately carries, and the pictures the display hasn't shown yet.
+    private var picture: [UInt32: Int] = [:]
+    private var order: [UInt32] = []
+    private var unshown = Set<Int>()
+    private var pictures = 0
     private var real: [Double] = [], generated: [Double] = []
     private static let window = 2.0
 
@@ -236,27 +242,37 @@ final class FrameCounter: @unchecked Sendable {
             lock.lock(); defer { lock.unlock() }
             guard newValue != isOn else { return }
             isOn = newValue; signature = nil; rhythm = RepeatRhythm(); real = []; generated = []
+            picture = [:]; order = []; unshown = []
         }
     }
 
-    /// A frame came out of the decoder. One that can't be read (not 8-bit, not in memory) counts as new.
-    func arrived(_ buffer: CVPixelBuffer?, rtp: UInt32, at time: Double) {
+    /// A frame came out of the decoder. One that can't be read (not 8-bit, not in memory) is taken for new.
+    func arrived(_ buffer: CVPixelBuffer?, rtp: UInt32) {
         guard enabled else { return }
         let now = buffer.flatMap { FrameSignature($0) }
         lock.lock(); defer { lock.unlock() }
         var isRepeat = false
         if let now, let before = signature { isRepeat = rhythm.isRepeat(rtp: rtp, difference: now.difference(from: before)) }
         signature = now
-        if !isRepeat { real.append(time) }
+        // A repeat carries the picture before it: shown in its place, it is that picture reaching the display.
+        if !isRepeat || pictures == 0 { pictures += 1; unshown.insert(pictures) }
+        picture[rtp] = pictures
+        order.append(rtp)
+        if order.count > 64 {
+            let old = order.removeFirst()
+            if let p = picture.removeValue(forKey: old), p != pictures, !picture.values.contains(p) { unshown.remove(p) }
+        }
     }
 
-    /// A generated frame went to the screen.
-    func generated(at time: Double) {
+    /// The display showed a frame, at `time`: one of the stream's (by its timestamp) or a generated one.
+    func shown(rtp: UInt32, generated isGenerated: Bool, at time: Double) {
         lock.lock(); defer { lock.unlock() }
-        if isOn { generated.append(time) }
+        guard isOn else { return }
+        if isGenerated { generated.append(time) }
+        else if let p = picture[rtp], unshown.remove(p) != nil { real.append(time) }
     }
 
-    /// Frames a second: the game's own, and those with the generated ones.
+    /// Frames a second on the display: the game's own new pictures, and those with the generated ones.
     func reading(at time: Double) -> (real: Int, shown: Int) {
         lock.lock(); defer { lock.unlock() }
         real.removeAll { $0 < time - Self.window }

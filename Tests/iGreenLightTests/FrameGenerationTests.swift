@@ -497,22 +497,37 @@ import WebRTC
         #expect(notMade == 0)
     }
 
-    /// A 30 fps game in a 60 fps stream, with a generated frame for each new picture: 30 real, 60 shown.
-    @Test func theCounterTellsRealFramesFromRepeatsAndGenerated() throws {
+    /// A 30 fps game in a 60 fps stream. Only what the display showed counts: all of it, 30 real and 60 with
+    /// the generated; a new picture shown by way of its repeat still counts once; frames never shown don't.
+    @Test func theCounterCountsWhatTheDisplayShowed() throws {
         let pictures = try (0..<8).map { try Self.frame(640, 368, squareAt: 100 + $0 * 48) }
-        let counter = FrameCounter()
-        counter.arrived(pictures[0], rtp: 0, at: 0)
-        #expect(counter.reading(at: 0).real == 0)   // off: nothing counted
-        counter.enabled = true
-        for i in 0..<240 {
-            let t = Double(i) / 60
-            counter.arrived(pictures[(i / 2) % 8], rtp: UInt32(i) * 1500, at: t)
-            if i % 2 == 0 { counter.generated(at: t) }
+        func run(showGenerated: (Int) -> Bool, showReal: (Int) -> Bool, viaRepeat: Bool = false) -> (real: Int, shown: Int) {
+            let counter = FrameCounter()
+            counter.enabled = true
+            for i in 0..<240 {
+                let t = Double(i) / 60, rtp = UInt32(i) * 1500
+                counter.arrived(pictures[(i / 2) % 8], rtp: rtp)
+                if i % 2 == 0 {
+                    if showGenerated(i / 2) { counter.shown(rtp: rtp &- 1500, generated: true, at: t) }
+                    if !viaRepeat, showReal(i / 2) { counter.shown(rtp: rtp, generated: false, at: t) }
+                } else if viaRepeat, showReal(i / 2) {
+                    counter.shown(rtp: rtp, generated: false, at: t)
+                    counter.shown(rtp: rtp, generated: false, at: t)   // and once more: still one picture
+                }
+            }
+            return counter.reading(at: 4)
         }
-        let r = counter.reading(at: 240.0 / 60)
-        print("frame counter: real \(r.real), shown \(r.shown)")
-        #expect(r.real == 30)
-        #expect(r.shown == 60)
+        let all = run(showGenerated: { _ in true }, showReal: { _ in true })
+        let noGenerated = run(showGenerated: { _ in false }, showReal: { _ in true })
+        let halfGenerated = run(showGenerated: { $0 % 2 == 0 }, showReal: { _ in true })
+        let halfReal = run(showGenerated: { _ in false }, showReal: { $0 % 2 == 0 })
+        let repeats = run(showGenerated: { _ in false }, showReal: { _ in true }, viaRepeat: true)
+        print("frame counter: all \(all), no generated \(noGenerated), half generated \(halfGenerated), half real \(halfReal), via repeats \(repeats)")
+        #expect(all.real == 30 && all.shown == 60)
+        #expect(noGenerated.real == 30 && noGenerated.shown == 30)
+        #expect(halfGenerated.real == 30 && halfGenerated.shown == 45)
+        #expect(halfReal.real == 15 && halfReal.shown == 15)
+        #expect(repeats.real == 30 && repeats.shown == 30)
     }
 
     @Test func whatAGeneratedFrameCosts() throws {

@@ -102,7 +102,7 @@ struct SettingsView: View {
                     #endif
                     XboxToggleRow(id: "set-stats", title: "Show stats overlay by default", isOn: $settings.showStats)
                     XboxToggleRow(id: "set-framecounter", title: "Show the frame rate counter",
-                                  detail: "Small, at the top right of the stream: the frames a second the game really sends (repeated pictures not counted), and the frames a second shown once frame generation has added its own.",
+                                  detail: "Small, at the top right of the stream: the game's new pictures a second (repeated ones not counted), and the frames a second with those frame generation added. Both count only what the display reports having shown.",
                                   isOn: $settings.frameCounter)
                 }
 

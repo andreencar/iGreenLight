@@ -333,7 +333,6 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // one, one too many for the other). Asked to show each at its time, it keeps them as far apart
             // as they were passed on.
             let lead = min(0.012, max(0.003, (self.timing.p95Total ?? 6.5) / 1000 + 0.0015))
-            if out.generated { self.frameCounter.generated(at: CACurrentMediaTime()) }
             self.submit(Arrived(frame: out.frame, rtp: out.rtp, at: out.arrivedAt, generated: out.generated, presentAt: out.presentAt.map { $0 + lead }), at: CACurrentMediaTime())
         }
         #if os(iOS)
@@ -373,7 +372,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         lock.lock()
         lastArrival = now
         lock.unlock()
-        frameCounter.arrived((frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, rtp: rtp, at: now)
+        frameCounter.arrived((frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, rtp: rtp)
         // With frame generation on, the generator hands the frames to `submit`: the same ones, later some of
         // them, and its own in between.
         if frameGenerator.mode != .off { frameGenerator.push(frame, rtp: rtp, at: now) }
@@ -741,8 +740,15 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // When this frame really reaches the glass, for the pacing numbers and whoever else wants to know
             // (who is told of the console's frames only, not of generated ones).
             let presented = item.generated ? nil : onFramePresented, rtp = item.rtp, arrivedAt = item.at
-            Self.whenPresented(drawable, cmd) { [pacing] time in
+            let isGenerated = item.generated
+            Self.whenPresented(drawable, cmd) { [pacing, frameCounter] time in
                 pacing.presented(at: time, drawn: tickTime)
+                // Counted only when the display gives the time it showed the frame: none means it never did.
+                #if targetEnvironment(simulator)
+                frameCounter.shown(rtp: rtp, generated: isGenerated, at: CACurrentMediaTime())
+                #else
+                if time > 0 { frameCounter.shown(rtp: rtp, generated: isGenerated, at: CACurrentMediaTime()) }
+                #endif
                 presented?(rtp, arrivedAt, time > 0 ? time : tickTime)
             }
         }
