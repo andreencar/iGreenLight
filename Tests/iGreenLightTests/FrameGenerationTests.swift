@@ -77,56 +77,31 @@ import WebRTC
 
     // MARK: When to generate
 
-    @Test func aRepeatThatTheEncoderTouchedUpIsStillARepeat() {
-        typealias D = FrameSignature.Difference
-        // A 30 fps game in a 60 fps stream: new pictures change a lot, their repeats a little (but far more
-        // than an exact copy would).
-        var rhythm = RepeatRhythm()
-        var rtp: UInt32 = 0xFFFF_F000
-        var answers: [Bool] = []
-        for i in 0..<60 {
-            let new = i % 2 == 0
-            answers.append(rhythm.isRepeat(rtp: rtp, difference: D(changed: new ? 0.6 : 0.08, mean: new ? 9 + Double(i % 5) : 1.2)))
-            rtp &+= 1500
-        }
-        let settled = Array(answers[8...])
-        #expect(settled.enumerated().allSatisfy { $0.element == ($0.offset % 2 == 1) }, "\(settled)")
-        // A lost frame doesn't turn the two around.
-        rtp &+= 1500
-        answers = []
-        for i in 0..<20 {
-            let new = i % 2 == 1
-            answers.append(rhythm.isRepeat(rtp: rtp, difference: D(changed: new ? 0.6 : 0.08, mean: new ? 10 : 1.2)))
-            rtp &+= 1500
-        }
-        #expect(answers.enumerated().allSatisfy { $0.element == ($0.offset % 2 == 0) }, "\(answers)")
-        // A 60 fps game: every frame changes about as much, and none is a repeat.
-        var sixty = RepeatRhythm()
-        answers = (0..<60).map { sixty.isRepeat(rtp: UInt32($0) * 1500, difference: D(changed: 0.5, mean: 4 + Double($0 % 3))) }
-        #expect(!answers.contains(true))
-        // A 30 fps stream without repeats: there is no other half to compare with.
-        var thirty = RepeatRhythm()
-        answers = (0..<30).map { thirty.isRepeat(rtp: UInt32($0) * 3000, difference: D(changed: 0.5, mean: 6)) }
-        #expect(!answers.contains(true))
-        // An exact copy is a repeat whatever the rhythm.
-        let exact = thirty.isRepeat(rtp: 30 * 3000, difference: D(changed: 0, mean: 0))
-        #expect(exact)
-    }
-
-    @Test func aRepeatedPictureAndACutAreToldApart() throws {
+    /// Every pixel is compared: a repeat stays a repeat when the encoder touched it up, and a new picture is
+    /// one even when only a cursor moved in it.
+    @Test func aRepeatANewPictureAndACutAreToldApart() throws {
         let a = try Self.frame(1280, 720, squareAt: 300)
         let again = try Self.frame(1280, 720, squareAt: 300)
         let moved = try Self.frame(1280, 720, squareAt: 364)
         let other = try Self.frame(1280, 720, squareAt: 300, inverted: true)
-        let sa = try #require(FrameSignature(a))
-        #expect(try #require(FrameSignature(again)).difference(from: sa).isRepeat)
-        let d = try #require(FrameSignature(moved)).difference(from: sa)
-        #expect(!d.isRepeat && !d.isCut)
-        #expect(try #require(FrameSignature(other)).difference(from: sa).isCut)
-        // A touch-up of a code or two is still the same picture.
-        var touched = sa
-        for i in stride(from: 0, to: touched.samples.count, by: 3) { touched.samples[i] = UInt8(clamping: Int(touched.samples[i]) + 2) }
-        #expect(touched.difference(from: sa).isRepeat)
+        let same = try #require(LumaChange.between(again, a))
+        #expect(same.isRepeat && same.moved == 0 && same.clusters == 0 && same.mean == 0)
+        let d = try #require(LumaChange.between(moved, a))
+        #expect(!d.isRepeat && !d.isCut, "\(d)")
+        #expect(try #require(LumaChange.between(other, a)).isCut)
+        // A code or two on one pixel in seven, ten codes on a few of those: the same picture.
+        let touched = try #require(LumaChange.between(try Self.polished(a), a))
+        #expect(touched.isRepeat && touched.moved > 0.001 && touched.mean > 0.05, "\(touched)")
+        // A 12-pixel cursor that moved: a new picture, though next to nothing of it changed.
+        let cursor = try #require(LumaChange.between(try Self.altered(a) { y, stride, _, _ in for r in 300..<312 { for x in 0..<12 { y[r * stride + 500 + x] = 250 } } }, a))
+        #expect(!cursor.isRepeat && cursor.moved < 0.001 && cursor.clusters >= 4, "\(cursor)")
+        // Another size, or not 8-bit: no answer.
+        #expect(LumaChange.between(try Self.frame(640, 368, squareAt: 100), a) == nil)
+        // The stream frame before is what a frame is compared with.
+        var watch = RepeatWatch()
+        #expect(watch.change(to: a) == nil)
+        #expect(watch.change(to: again)?.isRepeat == true)
+        #expect(watch.change(to: moved)?.isRepeat == false)
     }
 
     // MARK: The GPU passes and the interpolator
@@ -510,7 +485,7 @@ import WebRTC
             counter.enabled = true
             for i in 0..<240 {
                 let t = Double(i) / 60, rtp = UInt32(i) * 1500
-                counter.arrived(pictures[(i / 2) % 8], rtp: rtp)
+                counter.arrived(rtp: rtp, isRepeat: i % 2 == 1)
                 if i % 2 == 0 {
                     if showGenerated(i / 2) { counter.shown(rtp: rtp &- 1500, generated: true, at: t) }
                     if !viaRepeat, showReal(i / 2) { counter.shown(rtp: rtp, generated: false, at: t) }
@@ -583,6 +558,185 @@ import WebRTC
         let worst = readings.map(\.shown).min() ?? 0, real = readings.map(\.real).min() ?? 0
         #expect(real >= 29, "the game's own pictures: \(real) a second on the display")
         if mode != .off { #expect(worst >= 58, "\(worst) frames a second on the display, of 60") }
+    }
+    #endif
+
+    #if os(macOS)
+    // MARK: Streams that are not nice, all the way to the display
+
+    /// One frame of a made-up stream: when it reaches the renderer (seconds from the start), its place in
+    /// the stream (60ths), the game's picture it carries, and whether the encoder touched the repeat up.
+    struct Fed { var at: Double; var slot: Int; var picture: Int; var polished = false }
+
+    struct Rough: CustomTestStringConvertible, Sendable {
+        var name: String
+        /// How many stream frames each of the game's pictures stays (2 = 30 fps), by picture number.
+        var hold: @Sendable (Int, inout Lehmer) -> Int = { _, _ in 2 }
+        var polished = false
+        /// Seconds this frame is late by.
+        var late: @Sendable (Int, inout Lehmer) -> Double = { _, _ in 0 }
+        var lost: @Sendable (Int, inout Lehmer) -> Bool = { _, _ in false }
+        var cursorOnly = false
+        var cuts = false
+        /// Frames a second expected on the display, at least; and the least share of the game's pictures.
+        var expectShown = 58.0
+        var expectReal = 0.97
+        var testDescription: String { name }
+    }
+
+    struct Lehmer: Sendable {
+        var state: UInt64 = 0x2545F4914F6CDD1D
+        mutating func next() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 11) / Double(1 << 53) }
+    }
+
+    static let rough: [Rough] = [
+        Rough(name: "clean 30"),
+        Rough(name: "30, repeats touched up", polished: true),
+        Rough(name: "30, arrival ±6 ms", late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }),
+        Rough(name: "30, every 10th frame 14 ms late", late: { i, _ in i % 10 == 7 ? 0.014 : 0 }),
+        Rough(name: "30, 2 % of the frames lost", lost: { _, r in r.next() < 0.02 }, expectShown: 56),
+        Rough(name: "30, a 250 ms stall every 3 s then a burst", late: { i, _ in let p = i % 180; return p >= 90 && p < 105 ? Double(105 - p) / 60 + Double(p - 90) * 0.001 : 0 }, expectShown: 50, expectReal: 0.85),
+        Rough(name: "40 fps game", hold: { n, _ in n % 2 == 0 ? 2 : 1 }),
+        Rough(name: "20 fps game", hold: { _, _ in 3 }),
+        Rough(name: "60 fps game", hold: { _, _ in 1 }),
+        Rough(name: "30 ↔ 60 every 2 s", hold: { n, _ in (n / 90) % 2 == 0 ? 2 : 1 }),
+        Rough(name: "uneven 30 to 60", hold: { _, r in r.next() < 0.5 ? 2 : 1 }, expectShown: 57),
+        Rough(name: "30, only a cursor moves", cursorOnly: true),
+        Rough(name: "30, a cut every half second", cuts: true, expectShown: 54),
+        Rough(name: "24 fps (3-2)", hold: { n, _ in n % 2 == 0 ? 3 : 2 }),
+        Rough(name: "20 fps, touched up, ±6 ms", hold: { _, _ in 3 }, polished: true, late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }),
+        Rough(name: "40, arrival ±6 ms", hold: { n, _ in n % 2 == 0 ? 2 : 1 }, late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }),
+        Rough(name: "40, 2 % of the frames lost", hold: { n, _ in n % 2 == 0 ? 2 : 1 }, lost: { _, r in r.next() < 0.02 }, expectShown: 56),
+        Rough(name: "40, repeats touched up", hold: { n, _ in n % 2 == 0 ? 2 : 1 }, polished: true),
+        Rough(name: "60, arrival ±6 ms", hold: { _, _ in 1 }, late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }),
+        Rough(name: "30 on a bad link: touched up, ±6 ms, 2 % lost", polished: true, late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }, lost: { _, r in r.next() < 0.02 }, expectShown: 56),
+        Rough(name: "40 on a bad link: touched up, ±6 ms, 2 % lost", hold: { n, _ in n % 2 == 0 ? 2 : 1 }, polished: true, late: { _, r in 0.006 + (r.next() * 2 - 1) * 0.006 }, lost: { _, r in r.next() < 0.02 }, expectShown: 56),
+    ]
+
+    /// A copy of a picture with something done to its luma.
+    static func altered(_ pb: CVPixelBuffer, _ change: (UnsafeMutablePointer<UInt8>, Int, Int, Int) -> Void) throws -> CVPixelBuffer {
+        var made: CVPixelBuffer?
+        let attributes: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](), kCVPixelBufferMetalCompatibilityKey as String: true]
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        CVPixelBufferCreate(nil, w, h, CVPixelBufferGetPixelFormatType(pb), attributes as CFDictionary, &made)
+        let out = try #require(made)
+        CVPixelBufferLockBaseAddress(pb, .readOnly); CVPixelBufferLockBaseAddress(out, [])
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly); CVPixelBufferUnlockBaseAddress(out, []) }
+        for plane in 0..<2 {
+            let src = try #require(CVPixelBufferGetBaseAddressOfPlane(pb, plane)), dst = try #require(CVPixelBufferGetBaseAddressOfPlane(out, plane))
+            let ss = CVPixelBufferGetBytesPerRowOfPlane(pb, plane), ds = CVPixelBufferGetBytesPerRowOfPlane(out, plane)
+            for r in 0..<CVPixelBufferGetHeightOfPlane(pb, plane) { memcpy(dst + r * ds, src + r * ss, min(ss, ds)) }
+        }
+        change(try #require(CVPixelBufferGetBaseAddressOfPlane(out, 0)).assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(out, 0), w, h)
+        return out
+    }
+
+    /// What an encoder's second go at a picture does to it: a code or two here and there, more around an edge or two.
+    static func polished(_ pb: CVPixelBuffer) throws -> CVPixelBuffer {
+        try altered(pb) { y, stride, w, h in
+            var r = Lehmer(state: 99)
+            for row in 0..<h {
+                var x = Int(r.next() * 9)
+                while x < w {
+                    let p = y + row * stride + x
+                    let by = r.next()
+                    p.pointee = UInt8(clamping: Int(p.pointee) + (r.next() < 0.5 ? 1 : -1) * (by < 0.85 ? 1 : by < 0.98 ? 3 : 10))
+                    x += 3 + Int(r.next() * 9)
+                }
+            }
+        }
+    }
+
+    /// The whole way to the glass, with streams as they come: late, lost, bunched, touched up, at any rate.
+    /// A window covers the screen for some ten seconds a stream.
+    @Test(arguments: rough)
+    func aRoughStreamReachesTheDisplay(_ stream: Rough) async throws {
+        guard #available(macOS 26.0, *) else { return }
+        // `TEST_RUNNER_ROUGH="bad link" xcodebuild test …` runs only the streams whose name has that in it.
+        if let only = ProcessInfo.processInfo.environment["ROUGH"], !stream.name.contains(only) { return }
+        let seconds = 8, warmUp = 150
+        // The game's pictures.
+        var base = try (0..<8).map { try Self.frame(1920, 1080, squareAt: 200 + $0 * 64) }
+        if stream.cursorOnly {
+            base = try (0..<8).map { n in try Self.altered(base[0]) { y, stride, _, _ in for r in 300..<312 { for x in 0..<12 { y[r * stride + 400 + n * 40 + x] = 250 } } } }
+        }
+        let inverted = stream.cuts ? try (0..<8).map { try Self.frame(1920, 1080, squareAt: 200 + $0 * 64, inverted: true) } : []
+        let touched = stream.polished ? try base.map { try Self.polished($0) } : []
+        func buffer(_ picture: Int, polished: Bool) -> CVPixelBuffer {
+            let k = picture % 14 < 8 ? picture % 14 : 14 - picture % 14
+            if stream.cuts, (picture / 15) % 2 == 1 { return inverted[k] }
+            return polished ? touched[k] : base[k]
+        }
+        // The stream: a clean 30 fps while the model loads, then the rough one.
+        var feed: [Fed] = [], random = Lehmer(), picture = 0, left = 0
+        for slot in 0..<(warmUp + seconds * 60) {
+            let rough = slot >= warmUp
+            var isNew = false
+            if left == 0 { picture += 1; left = rough ? stream.hold(picture, &random) : 2; isNew = true }
+            left -= 1
+            if rough, stream.lost(slot, &random) { continue }
+            feed.append(Fed(at: Double(slot) / 60 + (rough ? max(0, stream.late(slot - warmUp, &random)) : 0), slot: slot, picture: picture, polished: rough && stream.polished && !isNew))
+        }
+        feed.sort { $0.at < $1.at }
+        let truth = Dictionary(feed.map { (UInt32(90_000 + $0.slot * 1500), $0.picture) }, uniquingKeysWith: { a, _ in a })
+        let pictures = Set(feed.filter { $0.slot >= warmUp + 30 }.map(\.picture)).count
+
+        let renderer = try MetalVideoRenderer()
+        let settings = AppSettings.shared
+        renderer.scaling = settings.scaling; renderer.upscaler = settings.upscaler; renderer.deband = settings.deband
+        renderer.sharpness = settings.sharpness; renderer.edr = settings.edrExpansion; renderer.framePacing = settings.framePacing
+        renderer.drawOnArrival = settings.drawOnArrival; renderer.chromaUpsampling = settings.chromaUpsampling
+        renderer.frameGeneration = .fast
+        renderer.frameGenerationKeepsGPUAwake = settings.frameGenerationKeepAwake
+        renderer.frameCounter.enabled = true
+        let lock = NSLock()
+        var shown: [(rtp: UInt32, generated: Bool, time: Double)] = []
+        renderer.frameCounter.onShown = { rtp, generated, time in lock.lock(); shown.append((rtp, generated, time)); lock.unlock() }
+        let window = await MainActor.run { () -> NSWindow in
+            let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1728, height: 1117)
+            let w = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let v = MTKView(frame: NSRect(origin: .zero, size: frame.size))
+            renderer.configure(v)
+            w.contentView = v
+            w.isReleasedWhenClosed = false
+            w.orderFrontRegardless()
+            return w
+        }
+        let start = Date(), startHost = CACurrentMediaTime()
+        var counted: [Int] = []
+        for (i, f) in feed.enumerated() {
+            let wait = start.addingTimeInterval(f.at).timeIntervalSinceNow
+            if wait > 0 { try await Task.sleep(until: .now + .seconds(wait), clock: .continuous) }
+            autoreleasepool {
+                let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: buffer(f.picture, polished: f.polished)), rotation: ._0, timeStampNs: Int64(f.slot) * 16_666_667)
+                frame.timeStamp = Int32(90_000 + f.slot * 1500)
+                renderer.renderFrame(frame)
+            }
+            if f.slot >= warmUp + 150, i % 60 == 0 { counted.append(renderer.frameCounter.reading(at: CACurrentMediaTime()).real) }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        await MainActor.run { window.close() }
+        renderer.frameCounter.onShown = nil
+
+        // From half a second into the rough part, to its end.
+        let from = startHost + Double(warmUp + 30) / 60, to = startHost + Double(warmUp + seconds * 60) / 60, span = to - from
+        lock.lock(); let all = shown.filter { $0.time >= from && $0.time < to }.sorted { $0.time < $1.time }; lock.unlock()
+        let generated = all.filter(\.generated).count
+        let realPictures = Set(all.filter { !$0.generated }.compactMap { truth[$0.rtp] }).count
+        let gaps = zip(all.dropFirst(), all).map { ($0.time - $1.time) * 1000 }
+        let long = gaps.filter { $0 > 25 }.count, short = gaps.filter { $0 < 9 }.count
+        let perSecond = Double(realPictures + generated) / span
+        if ProcessInfo.processInfo.environment["ROUGH_TRACE"] != nil, let first = all.first {
+            // Each frame's place on the display against its place in the stream, in ms; g marks a generated one.
+            let base = first.time - Double(first.rtp) / 90_000
+            print("rough trace: " + all.dropFirst(120).prefix(90).map { String(format: "%@%.0f", $0.generated ? "g" : "", ($0.time - Double($0.rtp) / 90_000 - base) * 1000) }.joined(separator: " "))
+        }
+        let label = stream.name.padding(toLength: 46, withPad: " ", startingAt: 0)
+        print(String(format: "rough stream | %@ | game %5.1f fps | on the display: %5.1f of its pictures + %5.1f generated = %5.1f a second | gaps over 25 ms: %3d, under 9 ms: %3d, longest %3.0f ms | counter says real %@ | %@",
+                     label, Double(pictures) / span, Double(realPictures) / span, Double(generated) / span, perSecond, long, short, gaps.max() ?? 0,
+                     counted.map(String.init).joined(separator: " "), renderer.frameGenerationStatus))
+        #expect(Double(realPictures) >= Double(pictures) * stream.expectReal, "\(realPictures) of the game's \(pictures) pictures reached the display")
+        #expect(perSecond >= min(stream.expectShown, Double(pictures) / span * 2 - 2), "\(perSecond) frames a second on the display")
     }
     #endif
 

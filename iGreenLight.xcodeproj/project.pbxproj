@@ -21,6 +21,7 @@
 		19FEA3EEFD6D6B01A6256652 /* GamePassAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D1CD7E376F4DDE80A74E60 /* GamePassAPI.swift */; };
 		1A484595C7AAA8748CD272E0 /* SpatialFillGeneratedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6E636C1A513E55D24417FD /* SpatialFillGeneratedTests.swift */; };
 		1C74FD7D94960D030DE9CD91 /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A3D341B6D782C531DCC00F /* Probe.swift */; };
+		1C8C12ED82AAE9C4E1D39D8D /* LumaKernel.c in Sources */ = {isa = PBXBuildFile; fileRef = 7A47ED90A16331C8F28F3974 /* LumaKernel.c */; settings = {COMPILER_FLAGS = "-O2"; }; };
 		1C9EAF868AEABDB095D4B64B /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A3D341B6D782C531DCC00F /* Probe.swift */; };
 		2067069C07D6763A8E22C090 /* HTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28D6F4C09D0355D56F86BE57 /* HTTP.swift */; };
 		20C381D9BD0BFF48BBA3265B /* DiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267A0434C75413B62CBE99A2 /* DiagnosticsRecorder.swift */; };
@@ -140,6 +141,7 @@
 		D80D144A647ADFBFC3ED7FA1 /* GameAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC226658A93EA3362810106A /* GameAudioDevice.swift */; };
 		D83BAD090F0159C9451B3748 /* QualityGovernor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4AACEC194CD4ED2BD3A5C0 /* QualityGovernor.swift */; };
 		D89A91E4E8423A0F3BB00D85 /* SpatialFillAltAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22F2577C9567A2EFB1D120E /* SpatialFillAltAnalysis.swift */; };
+		D8DB5969E019A6C1F3306518 /* LumaKernel.c in Sources */ = {isa = PBXBuildFile; fileRef = 7A47ED90A16331C8F28F3974 /* LumaKernel.c */; settings = {COMPILER_FLAGS = "-O2"; }; };
 		D9ED823C4ADDF5249D539BEB /* XboxTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDF1C388561290CC162C080 /* XboxTheme.swift */; };
 		DA849D3FE11FB117E4A671F1 /* ConsoleAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93F668A6E883ACDCAC1D67D /* ConsoleAPI.swift */; };
 		DC48A7AD70F8D85ABD742904 /* SpatialFillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */; };
@@ -248,6 +250,7 @@
 		6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillEngine.swift; sourceTree = "<group>"; };
 		6E4AACEC194CD4ED2BD3A5C0 /* QualityGovernor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualityGovernor.swift; sourceTree = "<group>"; };
 		7910324FC6EC246EA17C8E10 /* awdl-helper */ = {isa = PBXFileReference; includeInIndex = 0; path = "awdl-helper"; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A47ED90A16331C8F28F3974 /* LumaKernel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = LumaKernel.c; sourceTree = "<group>"; };
 		7A549630D36561882E88F300 /* StatsExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsExtractor.swift; sourceTree = "<group>"; };
 		7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillTests.swift; sourceTree = "<group>"; };
 		828C580048A6525282EB368A /* MouseInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouseInput.swift; sourceTree = "<group>"; };
@@ -275,6 +278,7 @@
 		B13A233FB9DC069EEDF66DDA /* FrameGeneration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGeneration.swift; sourceTree = "<group>"; };
 		B3B7A68B76B2A25084E577FE /* FrameGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGenerator.swift; sourceTree = "<group>"; };
 		B47849DFBD9276F1F84E07C2 /* VTSuperResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTSuperResolution.swift; sourceTree = "<group>"; };
+		B66717EAF8115896926C4178 /* LumaKernel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LumaKernel.h; sourceTree = "<group>"; };
 		B92DF341A07782B66F9972F8 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		BBC898518C9E13A0E7FE86CA /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
 		BEE5EFBE63239FAD05D90FA6 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -399,6 +403,8 @@
 				B13A233FB9DC069EEDF66DDA /* FrameGeneration.swift */,
 				B3B7A68B76B2A25084E577FE /* FrameGenerator.swift */,
 				C9A58AD2BD36D0904A8ABA37 /* GeneratedBarsRenderer.swift */,
+				7A47ED90A16331C8F28F3974 /* LumaKernel.c */,
+				B66717EAF8115896926C4178 /* LumaKernel.h */,
 				03DCFF2EFCFB4CC7A7A2AA41 /* MetalVideoRenderer.swift */,
 				F429B6FCAF0B26CBFC0AD9EB /* ObjCGuard.h */,
 				6A44A83552E84CA5826B210D /* ObjCGuard.m */,
@@ -806,6 +812,7 @@
 				F826CC70685113570D7B7C18 /* KeyboardInput.swift in Sources */,
 				0F5DEE44862FA9A3C22807CB /* Keychain.swift in Sources */,
 				110418F6BBC101D3E4D2191D /* Log.swift in Sources */,
+				D8DB5969E019A6C1F3306518 /* LumaKernel.c in Sources */,
 				6F1D78EFB91C024BC0E67E06 /* MetalVideoRenderer.swift in Sources */,
 				8098064451FE944F2A34B996 /* MicrosoftAuth.swift in Sources */,
 				C9880B2960C0DFD2820378BF /* MouseInput.swift in Sources */,
@@ -881,6 +888,7 @@
 				F5B82A0ECBA6AB269B31C517 /* KeyboardInput.swift in Sources */,
 				880D7C936D5C9514BC3661B1 /* Keychain.swift in Sources */,
 				C72C8AEAEF11E5F85B99A19B /* Log.swift in Sources */,
+				1C8C12ED82AAE9C4E1D39D8D /* LumaKernel.c in Sources */,
 				921811E45EE77FDF988F3869 /* MetalVideoRenderer.swift in Sources */,
 				F2DE5B964F6E7AD126F0C8FE /* MicrosoftAuth.swift in Sources */,
 				C1D7996E5FCF9216471F9156 /* MouseInput.swift in Sources */,

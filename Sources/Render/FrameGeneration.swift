@@ -89,87 +89,6 @@ struct FrameGenPlan: Hashable {
     }
 }
 
-/// A coarse copy of a frame's brightness, to tell whether the next frame is the same picture again (a 30 fps
-/// game in a 60 fps stream sends every picture twice) or a different scene altogether.
-struct FrameSignature: Equatable {
-    static let columns = 96, rows = 54
-    var samples: [UInt8]
-
-    init(samples: [UInt8]) { self.samples = samples }
-
-    /// From the luma plane of an 8-bit biplanar buffer; nil for anything else.
-    init?(_ buffer: CVPixelBuffer) {
-        let format = CVPixelBufferGetPixelFormatType(buffer)
-        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        let w = CVPixelBufferGetWidthOfPlane(buffer, 0), h = CVPixelBufferGetHeightOfPlane(buffer, 0)
-        guard w >= Self.columns, h >= Self.rows, let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return nil }
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
-        let bytes = base.assumingMemoryBound(to: UInt8.self)
-        var out = [UInt8](repeating: 0, count: Self.columns * Self.rows)
-        for r in 0..<Self.rows {
-            let row = bytes + ((2 * r + 1) * h / (2 * Self.rows)) * stride
-            for c in 0..<Self.columns { out[r * Self.columns + c] = row[(2 * c + 1) * w / (2 * Self.columns)] }
-        }
-        samples = out
-    }
-
-    struct Difference: Equatable {
-        /// Share of the samples that moved by more than a few codes, and the mean move in codes (of 255).
-        var changed: Double, mean: Double
-        /// The same picture again: a repeat is decoded bit for bit, or all but (an encoder may spend the spare
-        /// bits on touching it up, which moves samples by a code or two).
-        var isRepeat: Bool { changed < 0.001 }
-        /// A different picture altogether, which there is nothing to interpolate towards.
-        var isCut: Bool { mean > 60 }
-    }
-
-    func difference(from other: FrameSignature) -> Difference {
-        guard samples.count == other.samples.count, !samples.isEmpty else { return Difference(changed: 1, mean: 255) }
-        var changed = 0, sum = 0
-        for i in 0..<samples.count {
-            let d = abs(Int(samples[i]) - Int(other.samples[i]))
-            sum += d
-            if d > 6 { changed += 1 }
-        }
-        return Difference(changed: Double(changed) / Double(samples.count), mean: Double(sum) / Double(samples.count))
-    }
-}
-
-/// Tells the repeats of a game below 60 fps from its new pictures, when they are not exact copies.
-///
-/// A 30 fps game in a 60 fps stream sends every picture twice, but the second is often not the first bit
-/// for bit: the encoder spends the frame on touching the picture up, and with a noisy picture or a tight
-/// bitrate that moves far more samples than `FrameSignature.Difference.isRepeat` allows. What stays true is
-/// the rhythm: every other frame changes little and the ones between change a lot. So the change is tracked
-/// separately for the stream's even and odd frames, and a frame is a repeat when its half of the stream
-/// changes much less than the other half, and it does itself.
-struct RepeatRhythm {
-    private var last: UInt32?
-    private var slot = 0
-    /// How much the picture lately changed on even and on odd frames (mean codes), and when each was last fed.
-    private(set) var change = [0.0, 0.0]
-    private var fed = [Int.min / 2, Int.min / 2]
-
-    /// A frame arrived that differs from the one before it by `difference`. True when it is that picture again.
-    mutating func isRepeat(rtp: UInt32, difference: FrameSignature.Difference) -> Bool {
-        defer { last = rtp }
-        if let last {
-            let ticks = Int32(truncatingIfNeeded: rtp &- last)
-            guard FrameCadence.moving.contains(ticks) else { self = RepeatRhythm(); return difference.isRepeat }
-            slot += max(1, Int((Double(ticks) / Double(FrameCadence.slot)).rounded()))
-        }
-        let mine = slot & 1, other = 1 - mine
-        change[mine] = fed[mine] < slot - 8 ? difference.mean : change[mine] * 0.75 + difference.mean * 0.25
-        fed[mine] = slot
-        if difference.isRepeat { return true }
-        // The other half has to be there (a stream of new pictures only has one half) and to be moving.
-        guard fed[other] >= slot - 4, change[other] > 0.05 else { return false }
-        return change[mine] < change[other] * 0.3 && difference.mean < change[other] * 0.5
-    }
-}
-
 /// The steps between two pictures of a stream, in 90 kHz RTP ticks, as frame generation tells them apart.
 enum FrameCadence {
     /// One frame of the stream.
@@ -187,8 +106,8 @@ enum FrameCadence {
 /// arrive the 60 fps rhythm would be as uneven. The clock keeps track of how early a frame can arrive
 /// (`arrived` answers when this one would have, at best) and of how late they have lately been (`margin`);
 /// a frame shown at the first plus the second is on time whenever it is no later than its recent
-/// neighbours. The margin rises at once and falls slowly, so the timeline moves by a fraction of a
-/// millisecond a frame instead of jumping.
+/// neighbours. The margin rises at once and falls slowly (by half in two seconds), so the timeline moves by a
+/// small fraction of a millisecond a frame instead of jumping.
 struct FrameClock {
     /// The most the clock waits for late frames; a frame later than this is shown late.
     static let maxMargin = 0.033
@@ -209,14 +128,77 @@ struct FrameClock {
         let offset = time - seconds
         if offset < base {
             base = offset
-            margin *= 0.99
+            margin *= 0.995
         } else {
             let late = offset - base
-            // The two clocks drift apart slowly: follow, a little.
-            base += late * 0.01
-            margin = max(min(late, Self.maxMargin), margin * 0.99)
+            // The two clocks drift apart slowly, some hundred parts in a million at most: follow at that
+            // pace. Faster, and a stream whose frames arrive unevenly moves the timeline by milliseconds
+            // back and forth, which on the display is a frame one refresh late every so often.
+            base += 2e-6 + late * 0.0005
+            margin = max(min(late, Self.maxMargin), margin * 0.995)
         }
         return base + seconds
+    }
+}
+
+/// How much the brightness of a frame differs from the stream frame before it, in the two ways that tell a
+/// new picture from the same one sent again (docs/REAL_FPS_RESEARCH.md).
+///
+/// An encoder that is given the same picture twice rarely sends nothing the second time: it spends the frame
+/// on touching the picture up. That moves many pixels, but each by little, and nowhere do many strong
+/// changes sit together. A new picture is the opposite in at least one of the two: either a good share of
+/// the pixels moved by a lot (the camera moved), or a few did, side by side (a cursor, a digit of a timer).
+struct LumaChange: Equatable {
+    /// Share of the pixels that moved by 8 codes (of 255) or more.
+    var moved: Double
+    /// Runs of 16 pixels in which 4 or more changed by 48 codes or more.
+    var clusters: Int
+    /// The mean change, in codes.
+    var mean: Double
+
+    /// Measured on encoded sequences: 999 of 1000 repeats stay below 0.42 % moved and 99 of 100 moving pictures
+    /// are above 1.3 %; a touched-up repeat has had at most 5 clusters and one in a thousand more than 1, a
+    /// 12-pixel cursor makes 4 or more.
+    static let movedShare = 0.005, clusterCount = 4
+
+    /// The picture of the frame before, sent again.
+    var isRepeat: Bool { moved <= Self.movedShare && clusters < Self.clusterCount }
+    /// A different picture altogether, which there is nothing to interpolate towards.
+    var isCut: Bool { mean > 60 }
+
+    /// Compares the luma planes of two 8-bit biplanar buffers of the same size, every pixel; nil for anything else.
+    static func between(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> LumaChange? {
+        func eightBit(_ p: CVPixelBuffer) -> Bool {
+            let f = CVPixelBufferGetPixelFormatType(p)
+            return f == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || f == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        }
+        let w = CVPixelBufferGetWidthOfPlane(a, 0), h = CVPixelBufferGetHeightOfPlane(a, 0)
+        guard eightBit(a), eightBit(b), w >= 16, h > 0, w == CVPixelBufferGetWidthOfPlane(b, 0), h == CVPixelBufferGetHeightOfPlane(b, 0),
+              CVPixelBufferGetBytesPerRowOfPlane(a, 0) == CVPixelBufferGetBytesPerRowOfPlane(b, 0) else { return nil }
+        if a === b { return LumaChange(moved: 0, clusters: 0, mean: 0) }
+        guard CVPixelBufferLockBaseAddress(a, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0), let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return nil }
+        var moved = 0, clusters = 0, sum = 0, compared = 0
+        IGLLumaChange(pa.assumingMemoryBound(to: UInt8.self), pb.assumingMemoryBound(to: UInt8.self), w, h, CVPixelBufferGetBytesPerRowOfPlane(a, 0), 1,
+                      &moved, &clusters, &sum, &compared)
+        guard compared > 0 else { return nil }
+        return LumaChange(moved: Double(moved) / Double(compared), clusters: clusters, mean: Double(sum) / Double(compared))
+    }
+}
+
+/// Keeps the stream frame before, to compare each frame with: with that one, not with the last new picture,
+/// because touching up adds up over a picture that is held. Used from one thread at a time.
+struct RepeatWatch {
+    private var last: CVPixelBuffer?
+    /// The frame's change from the one before it; nil for the first frame and one that can't be compared
+    /// (not 8-bit, not in memory, another size), which are then taken for new pictures.
+    mutating func change(to buffer: CVPixelBuffer?) -> LumaChange? {
+        defer { last = buffer }
+        guard let buffer, let last else { return nil }
+        return LumaChange.between(buffer, last)
     }
 }
 
@@ -226,8 +208,6 @@ struct FrameClock {
 final class FrameCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var isOn = false
-    private var signature: FrameSignature?
-    private var rhythm = RepeatRhythm()
     /// Which picture each frame that arrived lately carries, and the pictures the display hasn't shown yet.
     private var picture: [UInt32: Int] = [:]
     private var order: [UInt32] = []
@@ -235,25 +215,23 @@ final class FrameCounter: @unchecked Sendable {
     private var pictures = 0
     private var real: [Double] = [], generated: [Double] = []
     private static let window = 2.0
+    /// For tests: every frame the display showed, with its timestamp, whether it was generated, and when.
+    var onShown: ((UInt32, Bool, Double) -> Void)?
 
     var enabled: Bool {
         get { lock.lock(); defer { lock.unlock() }; return isOn }
         set {
             lock.lock(); defer { lock.unlock() }
             guard newValue != isOn else { return }
-            isOn = newValue; signature = nil; rhythm = RepeatRhythm(); real = []; generated = []
+            isOn = newValue; real = []; generated = []
             picture = [:]; order = []; unshown = []
         }
     }
 
-    /// A frame came out of the decoder. One that can't be read (not 8-bit, not in memory) is taken for new.
-    func arrived(_ buffer: CVPixelBuffer?, rtp: UInt32) {
-        guard enabled else { return }
-        let now = buffer.flatMap { FrameSignature($0) }
+    /// A frame came out of the decoder: the picture before it again, or a new one.
+    func arrived(rtp: UInt32, isRepeat: Bool) {
         lock.lock(); defer { lock.unlock() }
-        var isRepeat = false
-        if let now, let before = signature { isRepeat = rhythm.isRepeat(rtp: rtp, difference: now.difference(from: before)) }
-        signature = now
+        guard isOn else { return }
         // A repeat carries the picture before it: shown in its place, it is that picture reaching the display.
         if !isRepeat || pictures == 0 { pictures += 1; unshown.insert(pictures) }
         picture[rtp] = pictures
@@ -266,6 +244,7 @@ final class FrameCounter: @unchecked Sendable {
 
     /// The display showed a frame, at `time`: one of the stream's (by its timestamp) or a generated one.
     func shown(rtp: UInt32, generated isGenerated: Bool, at time: Double) {
+        onShown?(rtp, isGenerated, time)
         lock.lock(); defer { lock.unlock() }
         guard isOn else { return }
         if isGenerated { generated.append(time) }

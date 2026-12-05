@@ -3,3 +3,4 @@
 // that declares the protocol, so RTCAudioDevice.h here is a copy of the one in the iOS slice.
 #import "RTCAudioDevice.h"
 #import "../../../Sources/Render/ObjCGuard.h"
+#import "../../../Sources/Render/LumaKernel.h"

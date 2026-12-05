@@ -103,8 +103,17 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     private var config = Config()
     /// The newest frame nobody has drawn yet (unpaced).
     private var pending: Arrived?
+    /// The setting, and whether the pacer is in use (not while frames are generated).
+    private var wantsPacing = false
+    /// Frames come from the frame generator, each with its time: always drawn as they come.
+    private var timedFrames = false
     private var paced = false
     private var pacer = FramePacer<Arrived>()
+    /// When the display last showed a frame, and how long one of its refreshes is at its fastest.
+    private var lastShownAt: CFTimeInterval = 0
+    private var refreshPeriod = 0.0
+    /// How far the last frame with a time of its own was moved to sit inside a refresh.
+    private var snapOffset = 0.0
     private var pacerDroppedSeen = 0
     private var lastArrival: CFTimeInterval?
     /// The layer the render queue draws to; refreshed by every display tick.
@@ -121,7 +130,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// over. While one waits nothing more is presented: a second one would be shown a refresh later, and on
     /// a display no faster than the stream that queue never drains, so every later frame would be a refresh
     /// or two late. The waiting frame stays in `pending`, where a newer one replaces it.
-    private var presentInFlight = false
+    private var presentsInFlight = 0
     private var presentInFlightSince: CFTimeInterval = 0
     /// A drawable the display never reports (the window is covered) must not hold the next one back for ever.
     private static let presentTimeout: CFTimeInterval = 0.05
@@ -176,18 +185,25 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// Release frames on an even cadence from a short queue instead of showing each at the first tick after it
     /// arrives (`FramePacer`; adds about half a stream frame of latency). Off: exactly the unpaced path.
     var framePacing: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return paced }
-        set {
-            lock.lock(); defer { lock.unlock() }
-            guard newValue != paced else { return }
-            paced = newValue
-            // Whatever waited in the other path is at most a frame or two old; the next one is 16 ms away.
-            pacer.reset(); pacerDroppedSeen = 0
-            pending = nil
-        }
+        get { lock.lock(); defer { lock.unlock() }; return wantsPacing }
+        set { lock.lock(); wantsPacing = newValue; lock.unlock(); updatePacing() }
+    }
+    /// The pacer is for frames as the decoder gives them. The frame generator's come timed already, each with
+    /// the moment to show it: they are drawn as they come and handed to the display for that moment. Waiting
+    /// for a tick and a second queue first, some were done too late for their refresh.
+    private func updatePacing() {
+        let generating = frameGenerator.mode != .off
+        lock.lock(); defer { lock.unlock() }
+        timedFrames = generating
+        let now = wantsPacing && !generating
+        guard now != paced else { return }
+        paced = now
+        // Whatever waited in the other path is at most a frame or two old; the next one is 16 ms away.
+        pacer.reset(); pacerDroppedSeen = 0
+        pending = nil
     }
     /// Experimental: show a game that runs below 60 fps at up to 60, with generated frames in between (`FrameGenerator`).
-    var frameGeneration: FrameGeneration { get { frameGenerator.mode } set { frameGenerator.mode = newValue } }
+    var frameGeneration: FrameGeneration { get { frameGenerator.mode } set { frameGenerator.mode = newValue; updatePacing() } }
     /// Keep the GPU busy between generated frames, which makes each one two to three times faster.
     var frameGenerationKeepsGPUAwake: Bool { get { frameGenerator.keepGPUAwake } set { frameGenerator.keepGPUAwake = newValue } }
     /// Called (on any thread) once per new frame that reached the screen: its 90 kHz RTP timestamp, when it
@@ -213,6 +229,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     var frameGenerationStatus: String { frameGenerator.status }
     /// The game's own frame rate and the one shown, for the counter over the picture.
     let frameCounter = FrameCounter()
+    /// Decoder thread only.
+    private var repeatWatch = RepeatWatch()
     var timingSummary: String { timing.current }
     /// Average GPU time per frame (ms) over the last reporting window of `FrameTiming`; nil until one has closed.
     var recentGPUMs: Double? { timing.recentGPU }
@@ -372,10 +390,18 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         lock.lock()
         lastArrival = now
         lock.unlock()
-        frameCounter.arrived((frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, rtp: rtp)
+        // Every pixel of the frame against the one before, once, for whoever asks whether it is a new picture.
+        let generating = frameGenerator.mode != .off
+        var change: LumaChange?
+        if generating || frameCounter.enabled {
+            change = repeatWatch.change(to: (frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer)
+            frameCounter.arrived(rtp: rtp, isRepeat: change?.isRepeat ?? false)
+        } else {
+            repeatWatch = RepeatWatch()
+        }
         // With frame generation on, the generator hands the frames to `submit`: the same ones, later some of
         // them, and its own in between.
-        if frameGenerator.mode != .off { frameGenerator.push(frame, rtp: rtp, at: now) }
+        if generating { frameGenerator.push(frame, rtp: rtp, at: now, change: change) }
         else { submit(Arrived(frame: frame, rtp: rtp, at: now), at: now) }
     }
 
@@ -397,7 +423,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     }
 
     // MARK: Drawing on arrival (render queue)
-    private var drawsOnArrivalLocked: Bool { config.drawOnArrival && !paced && !suspended && layer != nil }
+    private var drawsOnArrivalLocked: Bool { (config.drawOnArrival || timedFrames) && !paced && !suspended && layer != nil }
 
     /// With `lock` held: true when the caller has to put `drawArrivals` on the render queue.
     private func scheduleRenderLocked() -> Bool {
@@ -423,7 +449,9 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         }
         // The last drawable is still on its way to the screen: `presentDone` (or the next tick, once the
         // timeout has passed) comes back for what is waiting.
-        if presentInFlight, CACurrentMediaTime() - presentInFlightSince < Self.presentTimeout {
+        // (A frame with a time of its own doesn't wait for the one before it to be shown: that one may be
+        // sitting out the last milliseconds before its refresh, and this one has to be drawn by its own.)
+        if presentsInFlight >= (pending?.presentAt != nil ? 3 : 1), CACurrentMediaTime() - presentInFlightSince < Self.presentTimeout {
             renderScheduled = false
             lock.unlock()
             return false
@@ -447,7 +475,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         pending = nil
         redrawRequested = false
         let config = self.config, headroom = self.headroom
-        presentInFlight = true
+        if CACurrentMediaTime() - presentInFlightSince >= Self.presentTimeout { presentsInFlight = 0 }   // never reported back
+        presentsInFlight += 1
         presentInFlightSince = CACurrentMediaTime()
         lock.unlock()
 
@@ -459,7 +488,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
                            presentedHook: { [weak self] in self?.presentDone() }) { drawable }
         renderLock.unlock()
         lock.lock()
-        if !shown { presentInFlight = false }   // nothing was presented, so nothing will report back
+        if !shown { presentsInFlight = max(0, presentsInFlight - 1) }   // nothing was presented, so nothing will report back
         if item != nil, shown { drawnSinceTick = true }
         lock.unlock()
         return true
@@ -468,7 +497,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     /// The display showed the drawable the render queue presented: whatever arrived meanwhile can go now.
     private func presentDone() {
         lock.lock()
-        presentInFlight = false
+        presentsInFlight = max(0, presentsInFlight - 1)
         let wake = (pending != nil || redrawRequested) && scheduleRenderLocked()
         lock.unlock()
         if wake { renderQueue.async { [weak self] in self?.drawArrivals() } }
@@ -510,9 +539,15 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
         let key = LayoutKey(config: config, width: width, height: height, edrDrawable: wantEDR)
 
+        #if os(macOS)
+        let fastest = view.window?.screen?.maximumFramesPerSecond ?? 0
+        #else
+        let fastest = view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
+        #endif
         lock.lock()
         layer = metalLayer
         self.headroom = headroom
+        refreshPeriod = fastest > 0 ? 1 / Double(fastest) : 0
         let isPaced = paced, onArrival = drawsOnArrivalLocked
         var item: Arrived?, newFrame = false, wake = false
         if onArrival {
@@ -741,13 +776,14 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // (who is told of the console's frames only, not of generated ones).
             let presented = item.generated ? nil : onFramePresented, rtp = item.rtp, arrivedAt = item.at
             let isGenerated = item.generated
-            Self.whenPresented(drawable, cmd) { [pacing, frameCounter] time in
+            Self.whenPresented(drawable, cmd) { [pacing, frameCounter, weak self] time in
                 pacing.presented(at: time, drawn: tickTime)
+                if time > 0, let self { self.lock.lock(); self.lastShownAt = time; self.lock.unlock() }
                 // Counted only when the display gives the time it showed the frame: none means it never did.
                 #if targetEnvironment(simulator)
                 frameCounter.shown(rtp: rtp, generated: isGenerated, at: CACurrentMediaTime())
                 #else
-                if time > 0 { frameCounter.shown(rtp: rtp, generated: isGenerated, at: CACurrentMediaTime()) }
+                if time > 0 { frameCounter.shown(rtp: rtp, generated: isGenerated, at: time) }
                 #endif
                 presented?(rtp, arrivedAt, time > 0 ? time : tickTime)
             }
@@ -755,7 +791,20 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         if let presentedHook { Self.whenPresented(drawable, cmd) { _ in presentedHook() } }
         // A frame with a time of its own is shown at the first refresh from then on: on a 120 Hz display that
         // keeps frames meant to be 16.7 ms apart exactly two refreshes apart, whenever each was done drawing.
-        if let at = item?.presentAt, at > CACurrentMediaTime(), at < CACurrentMediaTime() + 0.05 {
+        if var at = item?.presentAt, at > CACurrentMediaTime(), at < CACurrentMediaTime() + 0.05 {
+            // Moved to a third of the way into a refresh of the display, as its last one says they fall: a
+            // time close to a refresh would make it by a hair for one frame and miss it for the next, and
+            // frames meant to be two refreshes apart would come out one and three apart.
+            // What the last frame was moved by is where this one starts from: the stream's times drift
+            // against the display's, and a time that sat on the line between two refreshes would otherwise
+            // fall to one side and the other for seconds on end. As it is, it slips once and stays.
+            lock.lock(); let shownAt = lastShownAt, period = refreshPeriod, carried = snapOffset; lock.unlock()
+            if period > 0.002, shownAt > 0, at - shownAt < 0.5 {
+                var snapped = shownAt + (((at + carried - shownAt) / period - 0.3).rounded() + 0.3) * period
+                if snapped - at > 0.75 * period { snapped -= period } else if snapped - at < -0.75 * period { snapped += period }
+                lock.lock(); snapOffset = snapped - at; lock.unlock()
+                if snapped > CACurrentMediaTime() { at = snapped }
+            }
             cmd.present(drawable, atTime: at)
         } else {
             cmd.present(drawable)

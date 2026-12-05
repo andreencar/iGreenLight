@@ -128,7 +128,12 @@ final class FrameGenerator: @unchecked Sendable {
     private let emitLock = NSLock()
 
     // Only touched on `queue`.
-    private var rhythm = RepeatRhythm()
+    /// The frames a new picture had before it lately (the stream frames its step took, less one; at most `maxDepth`).
+    private var holds: [Int] = []
+    private var lastChange: LumaChange?
+    /// For callers that don't say how a frame differs from the one before (decoder thread).
+    private var watch = RepeatWatch()
+    static let maxDepth = 3
     private var seen = (frames: 0, repeats: 0, sinceLog: 0, generated: 0, skipped: 0, why: "")
     private var clock = FrameClock()
     /// Seconds allowed for generating a frame: what nine in ten lately took. The slowest one in ten is then
@@ -136,7 +141,6 @@ final class FrameGenerator: @unchecked Sendable {
     private var budget = 0.0
     private var recentMs: [Double] = []
     private var averageDelay = 0.0
-    private var lastSignature: FrameSignature?
     private var previous: CVPixelBuffer?
     private var previousRTP: UInt32 = 0
     private var generating = false
@@ -206,22 +210,26 @@ final class FrameGenerator: @unchecked Sendable {
 
     /// A frame from the decoder (decoder thread). It comes back through `emit`, at once or a little later.
     func push(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval) {
+        push(frame, rtp: rtp, at: time, change: watch.change(to: (frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer))
+    }
+
+    /// The same, from a caller that has compared the frame with the stream frame before it (nil: it couldn't).
+    func push(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval, change: LumaChange?) {
         lock.lock()
         backlog += 1
         let behind = backlog > 2
         let warm = keepsAwake && !isSuspended && currentMode != .off
         lock.unlock()
         if warm { awake?.stay() }
-        queue.async { [weak self] in self?.handle(frame, rtp: rtp, at: time, behind: behind) }
+        queue.async { [weak self] in self?.handle(frame, rtp: rtp, at: time, change: change, behind: behind) }
     }
 
     private func setStatus(_ text: String) { lock.lock(); currentStatus = text; lock.unlock() }
 
     private func forget() {
-        rhythm = RepeatRhythm()
+        holds = []
         clock = FrameClock()
         budget = 0; averageDelay = 0; recentMs = []
-        lastSignature = nil
         previous = nil
         generating = false
         averageMs = 0; generatedCount = 0
@@ -272,10 +280,10 @@ final class FrameGenerator: @unchecked Sendable {
         emitLock.unlock()
     }
 
-    private func handle(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval, behind: Bool) {
+    private func handle(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval, change: LumaChange?, behind: Bool) {
         // A pool of its own: the queue is never idle while a stream runs, and what is autoreleased here
         // (frames, textures, command buffers) would otherwise wait for a drain that doesn't come.
-        autoreleasepool { handleFrame(frame, rtp: rtp, at: time, behind: behind) }
+        autoreleasepool { handleFrame(frame, rtp: rtp, at: time, change: change, behind: behind) }
     }
 
     /// Switched on, it generates: there is no rate the game has to run at and nothing that switches it off.
@@ -283,8 +291,7 @@ final class FrameGenerator: @unchecked Sendable {
     /// one before it. What is left out is only what can't be done or would be wrong: a picture between two
     /// scenes, a picture while the model loads, and a frame's generated picture when frames are arriving
     /// faster than they are dealt with (that one frame's, the next is tried again).
-    private func handleFrame(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval, behind: Bool) {
-        let start = CACurrentMediaTime()
+    private func handleFrame(_ frame: RTCVideoFrame, rtp: UInt32, at time: CFTimeInterval, change: LumaChange?, behind: Bool) {
         lock.lock()
         backlog -= 1
         let mode = currentMode, background = isSuspended
@@ -293,41 +300,42 @@ final class FrameGenerator: @unchecked Sendable {
         guard mode != .off else { return }
         let real = Output(frame: frame, rtp: rtp, arrivedAt: time, generated: false)
         guard !background else {
-            previous = nil; lastSignature = nil
+            previous = nil
             pass(real)
             return
         }
-        guard let buffer = (frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, let signature = FrameSignature(buffer) else {
+        guard let buffer = (frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, Self.readable(buffer) else {
             // Nothing to work on: not a picture in memory the GPU can read, or not 8-bit.
-            previous = nil; lastSignature = nil
+            previous = nil
             setStatus("needs an 8-bit stream decoded in hardware")
             pass(real)
             return
         }
-        let difference = lastSignature.map { signature.difference(from: $0) }
-        lastSignature = signature
         let ticks = previous == nil ? Int32(0) : Int32(truncatingIfNeeded: rtp &- previousRTP)
         // A break in the stream (the first frame, a stall, timestamps that jump): the clock starts over.
         if previous == nil || ticks <= 0 || ticks > FrameCadence.moving.upperBound { clock = FrameClock() }
         let half = Double(FrameCadence.slot) / 90_000
-        // When this frame is due: half an interval after the generated one, which is due once it can be
-        // ready, counting from when this frame would have arrived had nothing held it up.
-        let due = clock.arrived(rtp: rtp, at: time) + clock.margin + budget + half
+        // How many generated frames a step is given room for: as many as the game's pictures lately had
+        // stream frames between them (one at 30 fps, two at 20), when that happened more than once or twice.
+        let depth = (1...Self.maxDepth).last { d in holds.filter { $0 >= d }.count >= 3 } ?? 1
+        // When this frame is due: its generated ones come before it, a 60th apart, the first once it can be
+        // ready (they are made together), counting from when this frame would have arrived had nothing held it up.
+        let due = clock.arrived(rtp: rtp, at: time) + clock.margin + budget + Double(depth) * half
 
-        let isRepeat = difference.map { rhythm.isRepeat(rtp: rtp, difference: $0) } ?? false
+        let isRepeat = previous != nil && (change?.isRepeat ?? false)
+        if let change { lastChange = change }
         seen.frames += 1; seen.sinceLog += 1
         if isRepeat { seen.repeats += 1 }
         if seen.sinceLog >= 600 {
-            log("FrameGen", String(format: "last 600 frames: %d repeats, %d generated, %d not (%@); change on even/odd frames %.2f/%.2f; %.1f ms a generated frame",
-                               seen.repeats, seen.generated, seen.skipped, seen.why.isEmpty ? "-" : seen.why, rhythm.change[0], rhythm.change[1], averageMs))
+            log("FrameGen", String(format: "last 600 frames: %d repeats, %d generated, %d not (%@); up to %d between two pictures; last change %.2f %% moved, %d clusters; %.1f ms a generated frame",
+                               seen.repeats, seen.generated, seen.skipped, seen.why.isEmpty ? "-" : seen.why, depth, (lastChange?.moved ?? 0) * 100, lastChange?.clusters ?? 0, averageMs))
             seen = (seen.frames, 0, 0, 0, 0, "")
         }
         if isRepeat {
-            // The picture again. Right after the new one, its place is the next generated frame's; touched
-            // up, it is the better copy to generate that from. Later than that the picture is standing
-            // still, and it is shown: something small may be moving that the signature doesn't see.
-            let fresh = previous != nil && ticks > 0 && ticks < FrameCadence.long
-            if fresh { previous = buffer } else { pass(real, at: due) }
+            // The picture again. While the game may still be on its way to the next one, its place is a
+            // generated frame's, and touched up it is the better copy to generate from. Later than that
+            // the picture is standing still, and it is shown.
+            if ticks > 0, ticks <= Int32(depth + 1) * FrameCadence.slot + FrameCadence.slot / 2 { previous = buffer } else { pass(real, at: due) }
             return
         }
         let last = previous, lastRTP = previousRTP
@@ -335,42 +343,58 @@ final class FrameGenerator: @unchecked Sendable {
         func skip(_ why: String) {
             seen.skipped += 1; seen.why = why
             setStatus(why)
-            pass(real, at: due)
+        }
+        // Stream frames this step took: 2 for a 30 fps game's.
+        let slots = Int((Double(ticks) / Double(FrameCadence.slot)).rounded())
+        if last != nil, ticks > 0, ticks <= FrameCadence.moving.upperBound {
+            holds.append(min(Self.maxDepth, max(0, slots - 1)))
+            if holds.count > 30 { holds.removeFirst() }
         }
         // A step with no room for a picture in it (a 60 fps frame), or none to fill (a break).
         guard let last, ticks >= FrameCadence.long, ticks <= FrameCadence.moving.upperBound else { pass(real, at: due); return }
-        guard engineNote.isEmpty else { skip(engineNote); return }
+        guard engineNote.isEmpty else { skip(engineNote); pass(real, at: due); return }
         guard #available(macOS 26.0, iOS 26.0, *), let engine = engineBox as? FrameInterpolationEngine else { pass(real, at: due); return }
         guard CVPixelBufferGetWidth(last) == CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(last) == CVPixelBufferGetHeight(buffer),
-              CVPixelBufferGetPixelFormatType(last) == CVPixelBufferGetPixelFormatType(buffer) else { skip("the picture changed size"); return }
+              CVPixelBufferGetPixelFormatType(last) == CVPixelBufferGetPixelFormatType(buffer) else { skip("the picture changed size"); pass(real, at: due); return }
         // A new scene: nothing lies between the two pictures.
-        if let difference, difference.isCut { pass(real, at: due); return }
-        // Frames are waiting behind this one: its generated picture would only make them wait longer.
-        guard !behind else { skip("behind: a generated frame left out"); return }
-        // The picture half an interval before this one: halfway from the last one, or further after a longer step.
-        let back = half * 90_000
-        let midRTP = rtp &- UInt32(back)
-        switch engine.generate(previous: last, current: buffer, previousRTP: lastRTP, currentRTP: rtp, mode: mode, phase: Float(1 - back / Double(ticks))) {
-        case .unavailable(let why):
-            skip(why)
-        case .frame(let picture, let plan):
+        if let change, change.isCut { pass(real, at: due); return }
+        // Frames are waiting behind this one: its generated pictures would only make them wait longer.
+        guard !behind else { skip("behind: a generated frame left out"); pass(real, at: due); return }
+        // The pictures of the stream frames before this one, as many as there is room for, the earliest first,
+        // made together.
+        let began = CACurrentMediaTime()
+        let backs = Array(stride(from: min(slots - 1, depth), through: 1, by: -1))
+        let pictures: [CVPixelBuffer], plan: FrameGenPlan
+        switch engine.generate(previous: last, current: buffer, previousRTP: lastRTP, currentRTP: rtp, mode: mode,
+                               phases: backs.map { Float(1 - Double($0) * Double(FrameCadence.slot) / Double(ticks)) }) {
+        case .frames(let p, let q): pictures = p; plan = q
+        case .unavailable(let why): skip(why); pass(real, at: due); return
+        }
+        for (back, picture) in zip(backs, pictures) {
+            let midRTP = rtp &- UInt32(back) &* UInt32(FrameCadence.slot)
             let made = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: picture), rotation: frame.rotation, timeStampNs: frame.timeStampNs)
             made.timeStamp = Int32(bitPattern: midRTP)
-            pass(Output(frame: made, rtp: midRTP, arrivedAt: time, generated: true), at: due - half)
-            pass(real, at: due)
-            let ms = (CACurrentMediaTime() - start) * 1000
-            recentMs.append(ms)
-            if recentMs.count > 40 { recentMs.removeFirst() }
-            // No more than a frame's worth: slower than that, the frames come out late instead of later and later.
-            budget = min(0.030, recentMs.sorted()[min(recentMs.count - 1, recentMs.count * 9 / 10)] / 1000 + 0.001)
-            let delay = max(due, CACurrentMediaTime()) - time
-            averageDelay = generatedCount == 0 ? delay : averageDelay * 0.9 + delay * 0.1
-            averageMs = generatedCount == 0 ? ms : averageMs * 0.9 + ms * 0.1
-            generatedCount += 1
-            seen.generated += 1
-            if !generating { generating = true; log("FrameGen", "generating up to 60 fps, \(plan.summary), first frame \(String(format: "%.1f", ms)) ms") }
-            setStatus(String(format: "up to 60 fps, %@, %.1f ms a frame, real frames %.0f ms later", plan.summary, averageMs, averageDelay * 1000))
+            pass(Output(frame: made, rtp: midRTP, arrivedAt: time, generated: true), at: due - Double(back) * half)
         }
+        pass(real, at: due)
+        let ms = (CACurrentMediaTime() - began) * 1000
+        recentMs.append(ms)
+        if recentMs.count > 40 { recentMs.removeFirst() }
+        averageMs = generatedCount == 0 ? ms : averageMs * 0.9 + ms * 0.1
+        generatedCount += pictures.count
+        seen.generated += pictures.count
+        if !generating { generating = true; log("FrameGen", "generating up to 60 fps, \(plan.summary), first frame \(String(format: "%.1f", ms)) ms") }
+        // No more than a frame's worth: slower than that, the frames come out late instead of later and later.
+        budget = min(0.030, recentMs.sorted()[min(recentMs.count - 1, recentMs.count * 9 / 10)] / 1000 + 0.001)
+        let delay = max(due, CACurrentMediaTime()) - time
+        averageDelay = averageDelay == 0 ? delay : averageDelay * 0.9 + delay * 0.1
+        setStatus(String(format: "up to 60 fps, %@, %.1f ms a go, real frames %.0f ms later", plan.summary, averageMs, averageDelay * 1000))
+    }
+
+    /// 8-bit biplanar: what the comparison and the interpolator read.
+    private static func readable(_ buffer: CVPixelBuffer) -> Bool {
+        let f = CVPixelBufferGetPixelFormatType(buffer)
+        return f == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || f == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     }
 }
 
@@ -379,6 +403,9 @@ final class FrameGenerator: @unchecked Sendable {
 /// tile and puts the result together at the frames' own size and format. Used from one queue at a time.
 @available(macOS 26.0, iOS 26.0, *)
 final class FrameInterpolationEngine: @unchecked Sendable {
+    /// Pictures between two frames that one call makes at most (a 15 fps game's three).
+    static let maxPhases = 3
+
     enum Result {
         case frame(CVPixelBuffer, FrameGenPlan)
         case unavailable(String)
@@ -406,7 +433,8 @@ final class FrameInterpolationEngine: @unchecked Sendable {
     private var failedKeys = Set<Key>()
     private let setupQueue = DispatchQueue(label: "app.igreenlight.framegen.setup", qos: .userInitiated)
     /// The tiles of the frame that was `current` last time, which is `previous` this time.
-    private var cached: (buffer: CVPixelBuffer, key: Key, tiles: [CVPixelBuffer])?
+    /// The tiles of the two pictures last worked on: the next call is for the same two, or for the later one and a new one.
+    private var cached: [(buffer: CVPixelBuffer, key: Key, tiles: [CVPixelBuffer])] = []
 
     init?(device: MTLDevice) {
         guard let queue = device.makeCommandQueue(), let lib = try? device.makeDefaultLibrary(bundle: .main) else { return nil }
@@ -428,6 +456,21 @@ final class FrameInterpolationEngine: @unchecked Sendable {
     /// The picture halfway between `previous` and `current` (same size and format, 8-bit biplanar), at their
     /// size. Blocks until the GPU is done. `.unavailable` while the model loads, and when it can't be done.
     func generate(previous: CVPixelBuffer, current: CVPixelBuffer, previousRTP: UInt32, currentRTP: UInt32, mode: FrameGeneration, phase: Float = 0.5) -> Result {
+        switch generate(previous: previous, current: current, previousRTP: previousRTP, currentRTP: currentRTP, mode: mode, phases: [phase]) {
+        case .frames(let pictures, let plan): return .frame(pictures[0], plan)
+        case .unavailable(let why): return .unavailable(why)
+        }
+    }
+
+    enum Results {
+        case frames([CVPixelBuffer], FrameGenPlan)
+        case unavailable(String)
+    }
+
+    /// The pictures at `phases` of the way from `previous` to `current` (up to `maxPhases`, rising), in one go:
+    /// two at thirds cost one and a half times what one of them does, not twice.
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, previousRTP: UInt32, currentRTP: UInt32, mode: FrameGeneration, phases: [Float]) -> Results {
+        guard !phases.isEmpty, phases.count <= Self.maxPhases else { return .unavailable("not for \(phases.count) pictures at once") }
         let w = CVPixelBufferGetWidth(current), h = CVPixelBufferGetHeight(current)
         guard let plan = FrameGenPlan(width: w, height: h, mode: mode) else { return .unavailable("not for a \(w)x\(h) picture") }
         let key = Key(plan: plan, format: CVPixelBufferGetPixelFormatType(current))
@@ -450,14 +493,11 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         var keep: [CVMetalTexture] = []
         // Kept only once this pass has run: tiles cut in a command buffer that is given up were never drawn.
         let known = cached
-        cached = nil
-        let before: [CVPixelBuffer]
-        if let known, known.buffer === previous, known.key == key { before = known.tiles }
-        else {
-            guard let t = self.cut(previous, plan, s, cutting, &keep) else { return .unavailable("no buffers for the tiles") }
-            before = t
+        cached = []
+        func tiles(of buffer: CVPixelBuffer) -> [CVPixelBuffer]? {
+            known.first { $0.buffer === buffer && $0.key == key }?.tiles ?? self.cut(buffer, plan, s, cutting, &keep)
         }
-        guard let after = self.cut(current, plan, s, cutting, &keep) else { return .unavailable("no buffers for the tiles") }
+        guard let before = tiles(of: previous), let after = tiles(of: current) else { return .unavailable("no buffers for the tiles") }
         cutting.commit()
         cutting.waitUntilCompleted()
         guard cutting.status == .completed else { return .unavailable("the GPU pass failed: \(cutting.error?.localizedDescription ?? "?")") }
@@ -465,16 +505,20 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         // Times that move with the stream; the generated frame's lies between them.
         let step = Int64(max(2, Int32(truncatingIfNeeded: currentRTP &- previousRTP)))
         let t1 = Int64(currentRTP) + (1 << 33), t0 = t1 - step
-        var made: [CVPixelBuffer] = []
+        // By phase, then by tile.
+        var made = [[CVPixelBuffer]](repeating: [], count: phases.count)
         let done = DispatchGroup()
         let failure = Failure()
         // All the tiles are asked for at once, each of its own session.
         for i in plan.tiles.indices {
-            guard let out = Self.buffer(from: s.destinationPool),
+            let outs = phases.compactMap { _ in Self.buffer(from: s.destinationPool) }
+            let ds = zip(outs, phases).compactMap { out, phase in
+                VTFrameProcessorFrame(buffer: out, presentationTimeStamp: CMTime(value: t0 + CMTimeValue(Double(step) * Double(phase)), timescale: 90_000))
+            }
+            guard ds.count == phases.count,
                   let a = VTFrameProcessorFrame(buffer: before[i], presentationTimeStamp: CMTime(value: t0, timescale: 90_000)),
                   let b = VTFrameProcessorFrame(buffer: after[i], presentationTimeStamp: CMTime(value: t1, timescale: 90_000)),
-                  let d = VTFrameProcessorFrame(buffer: out, presentationTimeStamp: CMTime(value: t0 + CMTimeValue(Double(step) * Double(phase)), timescale: 90_000)),
-                  let params = VTLowLatencyFrameInterpolationParameters(sourceFrame: b, previousFrame: a, interpolationPhase: [phase], destinationFrames: [d])
+                  let params = VTLowLatencyFrameInterpolationParameters(sourceFrame: b, previousFrame: a, interpolationPhase: phases, destinationFrames: ds)
             else { done.wait(); return .unavailable("no buffers for the tiles") }
             done.enter()
             if let reason = IGLCatchingException({ s.processors[i].process(parameters: params) { _, error in
@@ -484,7 +528,7 @@ final class FrameInterpolationEngine: @unchecked Sendable {
                 failure.set(reason)
                 done.leave()
             }
-            made.append(out)
+            for (k, out) in outs.enumerated() { made[k].append(out) }
         }
         done.wait()
         if let reason = failure.reason {
@@ -498,20 +542,24 @@ final class FrameInterpolationEngine: @unchecked Sendable {
             return .unavailable("the interpolator failed: \(reason)")
         }
         guard let cmd = commandQueue.makeCommandBuffer() else { return .unavailable("no command buffer") }
-        guard let output = Self.buffer(from: s.outputPool), compose(made, into: output, plan, cmd, &keep) else { return .unavailable("no buffer for the picture") }
+        var outputs: [CVPixelBuffer] = []
+        for tiles in made {
+            guard let output = Self.buffer(from: s.outputPool), compose(tiles, into: output, plan, cmd, &keep) else { return .unavailable("no buffer for the picture") }
+            outputs.append(output)
+        }
         cmd.commit()
         cmd.waitUntilCompleted()
         keep.removeAll()
         // The cache holds on to the textures of buffers that have gone back to their pools until it is told to look.
         if let textureCache { CVMetalTextureCacheFlush(textureCache, 0) }
         guard cmd.status == .completed else { return .unavailable("the GPU pass failed: \(cmd.error?.localizedDescription ?? "?")") }
-        cached = (current, key, after)
+        cached = [(previous, key, before), (current, key, after)]
         // What says how to read the picture (matrix, range of colours, where the chroma samples sit).
         for k in [kCVImageBufferYCbCrMatrixKey, kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey,
                   kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocationBottomFieldKey] {
-            if let v = CVBufferCopyAttachment(current, k, nil) { CVBufferSetAttachment(output, k, v, .shouldPropagate) }
+            if let v = CVBufferCopyAttachment(current, k, nil) { for output in outputs { CVBufferSetAttachment(output, k, v, .shouldPropagate) } }
         }
-        return .frame(output, plan)
+        return .frames(outputs, plan)
     }
 
     /// What went wrong in any of the tiles, from whichever thread says so.
@@ -529,7 +577,7 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         session = nil
         pendingKey = nil
         lock.unlock()
-        cached = nil
+        cached = []
         // Not ended on this thread: a session in a state to raise exceptions may do it again there.
         // Nor on the queue that starts sessions: if ending one never returns, the next must still start.
         DispatchQueue.global(qos: .utility).async { old?.processors.forEach { p in _ = IGLCatchingException({ p.endSession() }) } }
@@ -542,7 +590,7 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         session = nil
         failedKeys.removeAll()
         lock.unlock()
-        cached = nil
+        cached = []
         s?.processors.forEach { $0.endSession() }
     }
 
@@ -552,7 +600,7 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         let t0 = Date()
         let s = Session(key: key)
         var ok = false
-        if let cfg = VTLowLatencyFrameInterpolationConfiguration(frameWidth: key.plan.tileWidth, frameHeight: key.plan.tileHeight, numberOfInterpolatedFrames: 1) {
+        if let cfg = VTLowLatencyFrameInterpolationConfiguration(frameWidth: key.plan.tileWidth, frameHeight: key.plan.tileHeight, numberOfInterpolatedFrames: Self.maxPhases) {
             s.sourcePool = Self.pool(cfg.sourcePixelBufferAttributes)
             s.destinationPool = Self.pool(cfg.destinationPixelBufferAttributes)
             s.outputPool = Self.pool([kCVPixelBufferPixelFormatTypeKey as String: key.format, kCVPixelBufferWidthKey as String: key.plan.sourceWidth,

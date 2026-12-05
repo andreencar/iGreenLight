@@ -26,7 +26,11 @@ targets:
     type: application
     platform: macOS
     sources:
-      - Sources
+      - path: Sources
+        excludes: ["Render/LumaKernel.c"]
+      # Reads every pixel of every frame: optimised in debug builds too.
+      - path: Sources/Render/LumaKernel.c
+        compilerFlags: ["-O2"]
       - Resources
       - Platforms/macOS/Assets.xcassets
       # The AWDL helper's launchd job, which Settings → Network registers with SMAppService.
@@ -58,8 +62,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.6.5"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "0.6.6"
+        CFBundleVersion: "13"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.
@@ -118,7 +122,11 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Sources
+      - path: Sources
+        excludes: ["Render/LumaKernel.c"]
+      # Reads every pixel of every frame: optimised in debug builds too.
+      - path: Sources/Render/LumaKernel.c
+        compilerFlags: ["-O2"]
       - Platforms/iOS/Assets.xcassets
       - path: Licenses
         type: folder
@@ -128,8 +136,8 @@ targets:
       path: Platforms/iOS/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.6.5"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "0.6.6"
+        CFBundleVersion: "13"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.
