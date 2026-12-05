@@ -85,6 +85,12 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
+## New in 0.6.3
+
+Fixes the app quitting some ten to forty minutes into a stream with frame generation on. Apple's frame interpolator,
+given the app's own GPU command buffer, fails for good after about 65,000 uses in one run of the app; it now does its
+own GPU work instead, which has no such limit. Should it fail all the same, that costs a frame, not the app.
+
 ## New in 0.6.2
 
 Frame generation (experimental) is smoother and no longer tied to 30 fps. It fills in whenever the game runs below
