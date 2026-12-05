@@ -85,6 +85,21 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
+## New in 0.6.6
+
+Frame generation, tested all the way to the display on streams that are not nice (late, lost and bunched frames,
+repeats the encoder touched up, games at 20, 24, 30, 40 and 60 fps and rates that change), and what that turned up:
+
+- Whether a frame is a new picture is now read from every pixel of it, not from a few thousand samples: a repeat
+  that the encoder touched up is no longer taken for a new picture, and a picture in which only a cursor moved is
+  no longer taken for a repeat.
+- A game below 30 fps gets as many generated frames between two pictures as it leaves room for (two at 20 fps,
+  made in one go), so that it too is shown at 60.
+- Every frame is drawn the moment it is due and handed to the display for one particular refresh. Before, frames
+  waited for the display's tick and a second queue, and some came out a refresh late: 8 and 25 ms apart instead of
+  17 and 17. With "Smooth frame pacing" off, they were held to 40 a second.
+- The clock that places the stream's frames in time no longer moves by milliseconds when frames arrive unevenly.
+
 ## New in 0.6.5
 
 The frame rate counter now counts a frame only once the display reports having shown it, the game's and the
