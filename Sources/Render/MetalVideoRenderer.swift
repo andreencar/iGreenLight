@@ -211,6 +211,8 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
     }
     /// Frame generation's state for the stats overlay: whether it is generating, how, and what it costs.
     var frameGenerationStatus: String { frameGenerator.status }
+    /// The game's own frame rate and the one shown, for the counter over the picture.
+    let frameCounter = FrameCounter()
     var timingSummary: String { timing.current }
     /// Average GPU time per frame (ms) over the last reporting window of `FrameTiming`; nil until one has closed.
     var recentGPUMs: Double? { timing.recentGPU }
@@ -331,6 +333,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
             // one, one too many for the other). Asked to show each at its time, it keeps them as far apart
             // as they were passed on.
             let lead = min(0.012, max(0.003, (self.timing.p95Total ?? 6.5) / 1000 + 0.0015))
+            if out.generated { self.frameCounter.generated(at: CACurrentMediaTime()) }
             self.submit(Arrived(frame: out.frame, rtp: out.rtp, at: out.arrivedAt, generated: out.generated, presentAt: out.presentAt.map { $0 + lead }), at: CACurrentMediaTime())
         }
         #if os(iOS)
@@ -370,6 +373,7 @@ final class MetalVideoRenderer: NSObject, RTCVideoRenderer, MTKViewDelegate {
         lock.lock()
         lastArrival = now
         lock.unlock()
+        frameCounter.arrived((frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer, rtp: rtp, at: now)
         // With frame generation on, the generator hands the frames to `submit`: the same ones, later some of
         // them, and its own in between.
         if frameGenerator.mode != .off { frameGenerator.push(frame, rtp: rtp, at: now) }

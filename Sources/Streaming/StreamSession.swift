@@ -523,6 +523,7 @@ final class StreamSession: ObservableObject {
         renderer?.upscaler = settings.upscaler
         renderer?.frameGeneration = settings.frameGeneration
         renderer?.frameGenerationKeepsGPUAwake = settings.frameGenerationKeepAwake
+        renderer?.frameCounter.enabled = settings.frameCounter
         renderer?.deband = settings.deband
         renderer?.sharpness = settings.sharpness
         renderer?.ambient = settings.ambientBars

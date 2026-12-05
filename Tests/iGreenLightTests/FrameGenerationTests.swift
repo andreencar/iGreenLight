@@ -497,6 +497,24 @@ import WebRTC
         #expect(notMade == 0)
     }
 
+    /// A 30 fps game in a 60 fps stream, with a generated frame for each new picture: 30 real, 60 shown.
+    @Test func theCounterTellsRealFramesFromRepeatsAndGenerated() throws {
+        let pictures = try (0..<8).map { try Self.frame(640, 368, squareAt: 100 + $0 * 48) }
+        let counter = FrameCounter()
+        counter.arrived(pictures[0], rtp: 0, at: 0)
+        #expect(counter.reading(at: 0).real == 0)   // off: nothing counted
+        counter.enabled = true
+        for i in 0..<240 {
+            let t = Double(i) / 60
+            counter.arrived(pictures[(i / 2) % 8], rtp: UInt32(i) * 1500, at: t)
+            if i % 2 == 0 { counter.generated(at: t) }
+        }
+        let r = counter.reading(at: 240.0 / 60)
+        print("frame counter: real \(r.real), shown \(r.shown)")
+        #expect(r.real == 30)
+        #expect(r.shown == 60)
+    }
+
     @Test func whatAGeneratedFrameCosts() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())

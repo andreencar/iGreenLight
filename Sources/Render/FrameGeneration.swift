@@ -219,3 +219,49 @@ struct FrameClock {
         return base + seconds
     }
 }
+
+/// How many new pictures a second the game sends, and how many frames a second are shown once the generated
+/// ones are added, over the last two seconds. Fed from the decoder's thread and the frame generator's.
+final class FrameCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOn = false
+    private var signature: FrameSignature?
+    private var rhythm = RepeatRhythm()
+    private var real: [Double] = [], generated: [Double] = []
+    private static let window = 2.0
+
+    var enabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return isOn }
+        set {
+            lock.lock(); defer { lock.unlock() }
+            guard newValue != isOn else { return }
+            isOn = newValue; signature = nil; rhythm = RepeatRhythm(); real = []; generated = []
+        }
+    }
+
+    /// A frame came out of the decoder. One that can't be read (not 8-bit, not in memory) counts as new.
+    func arrived(_ buffer: CVPixelBuffer?, rtp: UInt32, at time: Double) {
+        guard enabled else { return }
+        let now = buffer.flatMap { FrameSignature($0) }
+        lock.lock(); defer { lock.unlock() }
+        var isRepeat = false
+        if let now, let before = signature { isRepeat = rhythm.isRepeat(rtp: rtp, difference: now.difference(from: before)) }
+        signature = now
+        if !isRepeat { real.append(time) }
+    }
+
+    /// A generated frame went to the screen.
+    func generated(at time: Double) {
+        lock.lock(); defer { lock.unlock() }
+        if isOn { generated.append(time) }
+    }
+
+    /// Frames a second: the game's own, and those with the generated ones.
+    func reading(at time: Double) -> (real: Int, shown: Int) {
+        lock.lock(); defer { lock.unlock() }
+        real.removeAll { $0 < time - Self.window }
+        generated.removeAll { $0 < time - Self.window }
+        let r = Double(real.count) / Self.window, g = Double(generated.count) / Self.window
+        return (Int(r.rounded()), Int((r + g).rounded()))
+    }
+}

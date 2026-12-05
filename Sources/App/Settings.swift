@@ -170,6 +170,8 @@ final class AppSettings: ObservableObject {
     /// registers no gamepad with the console and sends the game no input.
     @AppStorage("controllerOnConsole") var controllerOnConsole = false
     @AppStorage("showStats") var showStats = false
+    /// A small counter at the top right: the game's own frames a second, and those with the generated ones.
+    @AppStorage("frameCounter") var frameCounter = false
     @AppStorage("consoleAddressCandidate") var consoleAddressCandidate = true
     @AppStorage("xhomeRegionOverride") var xhomeRegionOverride = ""
     @AppStorage("xcloudRegionOverride") var xcloudRegionOverride = ""
@@ -219,7 +221,7 @@ final class AppSettings: ObservableObject {
          "drawOnArrival": drawOnArrival, "chromaUpsampling": chromaUpsampling, "adaptiveSharpening": adaptiveSharpening,
          "protectFrameRate": protectFrameRate, "offerRTX": offerRTX, "lowLatencyPlayout": lowLatencyPlayout,
          "fastAudioCatchUp": fastAudioCatchUp, "frameTimingFeedback": frameTimingFeedback, "spatialFill": spatialFill.rawValue, "spatialFillStyle": spatialFillStyle.rawValue, "spatialFillHUD": spatialFillHUD,
-         "frameGeneration": frameGeneration.rawValue, "frameGenerationKeepAwake": frameGenerationKeepAwake,
+         "frameGeneration": frameGeneration.rawValue, "frameGenerationKeepAwake": frameGenerationKeepAwake, "frameCounter": frameCounter,
          "consoleAddressCandidate": consoleAddressCandidate]
     }
 

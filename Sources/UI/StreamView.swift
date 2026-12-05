@@ -95,6 +95,7 @@ struct StreamView: View {
             floatingControls
             #endif
             if showStats, session.phase == .streaming { statsOverlay }
+            if settings.frameCounter, session.phase == .streaming { frameCounterOverlay }
             if settings.diagnosticsEnabled, settings.diagnosticsOverlay, session.phase == .streaming, !session.diagnosticsLines.isEmpty { diagnosticsOverlay }
             if menuOpen { streamMenu }
             if let d = session.dialog { dialogCard(d) }
@@ -141,6 +142,7 @@ struct StreamView: View {
             .onChange(of: settings.spatialFill) { session.applySettings() }
             .onChange(of: settings.frameGeneration) { session.applySettings() }
             .onChange(of: settings.frameGenerationKeepAwake) { session.applySettings() }
+            .onChange(of: settings.frameCounter) { session.applySettings() }
             .onChange(of: settings.spatialFillStyle) { session.applySettings() }
             .onChange(of: settings.spatialFillHUD) { session.applySettings() }
             .onChange(of: settings.spatialFillGeneratedHUD) { session.applySettings() }
@@ -380,6 +382,24 @@ struct StreamView: View {
         .allowsHitTesting(false)
     }
 
+    /// The game's own frames a second and, with frame generation on, those shown. Asks the renderer twice a second.
+    var frameCounterOverlay: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let r = session.renderer?.frameCounter.reading(at: CACurrentMediaTime()) ?? (real: 0, shown: 0)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text("real \(r.real)")
+                if settings.frameGeneration != .off { Text("real + generated \(r.shown)") }
+            }
+            .font(.system(size: overlayFont, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5))
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .allowsHitTesting(false)
+    }
+
     var statsOverlay: some View {
         let s = session.stats
         return VStack(alignment: .leading, spacing: 2) {
@@ -528,6 +548,7 @@ struct StreamMenu: View {
                         XboxChoiceRow(id: "menu-edr", title: "HDR highlight expansion", options: EDRExpansion.allCases, label: \.label, selection: $settings.edrExpansion)
                         XboxToggleRow(id: "menu-pacing", title: "Smooth frame pacing", isOn: $settings.framePacing)
                         XboxToggleRow(id: "menu-stats", title: "Stats overlay", isOn: $showStats)
+                        XboxToggleRow(id: "menu-framecounter", title: "Frame rate counter", isOn: $settings.frameCounter)
                         if session.target.kind == .home {
                             XboxToggleRow(id: "menu-onconsole", title: "Controller is paired to the console", isOn: $settings.controllerOnConsole)
                         }

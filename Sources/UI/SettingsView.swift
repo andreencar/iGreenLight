@@ -101,6 +101,9 @@ struct SettingsView: View {
                                   options: [0, 2, 3, 5, 10], label: { $0 == 0 ? "Never" : "After \($0) seconds" }, selection: $settings.controlsHideAfter)
                     #endif
                     XboxToggleRow(id: "set-stats", title: "Show stats overlay by default", isOn: $settings.showStats)
+                    XboxToggleRow(id: "set-framecounter", title: "Show the frame rate counter",
+                                  detail: "Small, at the top right of the stream: the frames a second the game really sends (repeated pictures not counted), and the frames a second shown once frame generation has added its own.",
+                                  isOn: $settings.frameCounter)
                 }
 
                 XboxSection(title: "Input") {
