@@ -38,6 +38,7 @@
 		3B9A34E48A2DF2006DB3B30C /* GameAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC226658A93EA3362810106A /* GameAudioDevice.swift */; };
 		3CF687AD5F5F7F984605ECDF /* app.igreenlight.awdl-daemon.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = F7E5DF29230DB9C7B38242B6 /* app.igreenlight.awdl-daemon.plist */; };
 		3DC3CF3162D7F4C6F0AD4130 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = E2996CAAAF994F41AD128778 /* WebRTC */; };
+		3E259ED3335F19FB89C36B48 /* ObjCGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A44A83552E84CA5826B210D /* ObjCGuard.m */; };
 		4083EEF812256B596C8723FC /* InputPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32CEDC8F31445B4712FCFC4 /* InputPacket.swift */; };
 		40E0BBF13A34CA3D5965349F /* GeneratedBarsRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A58AD2BD36D0904A8ABA37 /* GeneratedBarsRenderer.swift */; };
 		4879AADD4D889D5A4489795F /* FrameFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A97551C820081A567D5C08 /* FrameFeedback.swift */; };
@@ -49,6 +50,7 @@
 		522D956C800C45B2E5A676CC /* TouchGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1F36C2109FB0446DC70C15 /* TouchGamepad.swift */; };
 		5293D76E0D7441C380B6093B /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = D5C5BDBB005BF604292C2A7F /* WebRTC */; };
 		532407D8CFE3FAC9EE6B8472 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = 0DA47EE4442A811B6BEFDFAE /* Licenses */; };
+		532715D006C85A6F7B53E0E2 /* ObjCGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A44A83552E84CA5826B210D /* ObjCGuard.m */; };
 		53973E55FDC2AFD4BCD0337B /* SpatialFillGeneratedHUDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E1B4BE62AF2AE33A077349 /* SpatialFillGeneratedHUDTests.swift */; };
 		5752C9E3B2C4DC263FC71167 /* SpatialFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94DC89B79AE197B9F6CFE176 /* SpatialFill.swift */; };
 		57A8A70EC70D2A9F7C054994 /* Bitstream.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B1DCF90007938F22BDC8CC /* Bitstream.swift */; };
@@ -242,6 +244,7 @@
 		5C22C32C9DB385B8CA2A0D9E /* SDPSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDPSummary.swift; sourceTree = "<group>"; };
 		5F340549B30363A8F487A335 /* SpatialFillTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillTrackerTests.swift; sourceTree = "<group>"; };
 		5FF3660C6D1DBCD706461271 /* SpatialFillEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillEngineTests.swift; sourceTree = "<group>"; };
+		6A44A83552E84CA5826B210D /* ObjCGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCGuard.m; sourceTree = "<group>"; };
 		6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillEngine.swift; sourceTree = "<group>"; };
 		6E4AACEC194CD4ED2BD3A5C0 /* QualityGovernor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualityGovernor.swift; sourceTree = "<group>"; };
 		7910324FC6EC246EA17C8E10 /* awdl-helper */ = {isa = PBXFileReference; includeInIndex = 0; path = "awdl-helper"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -290,6 +293,7 @@
 		E89FE5D0B83E636AA370CA91 /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
 		E98099FA352BA7DCFA050A59 /* CloudLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudLibraryView.swift; sourceTree = "<group>"; };
 		EF4427080A28ED247861F3FE /* iGreenLight-iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "iGreenLight-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F429B6FCAF0B26CBFC0AD9EB /* ObjCGuard.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ObjCGuard.h; sourceTree = "<group>"; };
 		F4A97551C820081A567D5C08 /* FrameFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameFeedback.swift; sourceTree = "<group>"; };
 		F52D910F645983FB585FFDA8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F60FDDCE5E81DBB80F837CA9 /* TransportOptionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransportOptionsTests.swift; sourceTree = "<group>"; };
@@ -396,6 +400,8 @@
 				B3B7A68B76B2A25084E577FE /* FrameGenerator.swift */,
 				C9A58AD2BD36D0904A8ABA37 /* GeneratedBarsRenderer.swift */,
 				03DCFF2EFCFB4CC7A7A2AA41 /* MetalVideoRenderer.swift */,
+				F429B6FCAF0B26CBFC0AD9EB /* ObjCGuard.h */,
+				6A44A83552E84CA5826B210D /* ObjCGuard.m */,
 				E89FE5D0B83E636AA370CA91 /* Shaders.metal */,
 				94DC89B79AE197B9F6CFE176 /* SpatialFill.swift */,
 				C22F2577C9567A2EFB1D120E /* SpatialFillAltAnalysis.swift */,
@@ -804,6 +810,7 @@
 				8098064451FE944F2A34B996 /* MicrosoftAuth.swift in Sources */,
 				C9880B2960C0DFD2820378BF /* MouseInput.swift in Sources */,
 				8B34A3D123DC44DC9B78AE1D /* MouseStick.swift in Sources */,
+				532715D006C85A6F7B53E0E2 /* ObjCGuard.m in Sources */,
 				B1AD812DAB8897E9E93429E6 /* PadNavigator.swift in Sources */,
 				CA5356F1A91ED591231D8676 /* Platform.swift in Sources */,
 				1C74FD7D94960D030DE9CD91 /* Probe.swift in Sources */,
@@ -878,6 +885,7 @@
 				F2DE5B964F6E7AD126F0C8FE /* MicrosoftAuth.swift in Sources */,
 				C1D7996E5FCF9216471F9156 /* MouseInput.swift in Sources */,
 				D52B82A63590FC938C295218 /* MouseStick.swift in Sources */,
+				3E259ED3335F19FB89C36B48 /* ObjCGuard.m in Sources */,
 				96CACBC987F2E508414BDC5D /* PadNavigator.swift in Sources */,
 				EA64C0828D11C616B716EF3F /* Platform.swift in Sources */,
 				1C9EAF868AEABDB095D4B64B /* Probe.swift in Sources */,
@@ -1013,6 +1021,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.igreenlight.iGreenLight;
 				PRODUCT_NAME = iGreenLight;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Platforms/iOS/Headers/Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -1196,6 +1205,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.igreenlight.iGreenLight;
 				PRODUCT_NAME = iGreenLight;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Platforms/iOS/Headers/Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;

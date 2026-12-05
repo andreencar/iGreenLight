@@ -395,6 +395,7 @@ final class FrameInterpolationEngine: @unchecked Sendable {
 
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
+    private var lastRestart: CFAbsoluteTime = 0
     private var textureCache: CVMetalTextureCache?
     private let copyLuma: MTLRenderPipelineState, copyChroma: MTLRenderPipelineState
     private let composeLuma: MTLRenderPipelineState, composeChroma: MTLRenderPipelineState
@@ -442,7 +443,10 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         lock.unlock()
         guard ready, let s else { return .unavailable(failed ? "the interpolator refused \(plan.summary)" : "loading the model for \(plan.summary)…") }
 
-        guard let cmd = commandQueue.makeCommandBuffer() else { return .unavailable("no command buffer") }
+        // The interpolator is not given our command buffer: asked that way it raises an exception after
+        // some 65,000 calls in a process, whatever is done about it. It does its own GPU work instead, on
+        // tiles that are already drawn, and the picture is put together when it is done.
+        guard let cutting = commandQueue.makeCommandBuffer() else { return .unavailable("no command buffer") }
         var keep: [CVMetalTexture] = []
         // Kept only once this pass has run: tiles cut in a command buffer that is given up were never drawn.
         let known = cached
@@ -450,25 +454,50 @@ final class FrameInterpolationEngine: @unchecked Sendable {
         let before: [CVPixelBuffer]
         if let known, known.buffer === previous, known.key == key { before = known.tiles }
         else {
-            guard let t = cut(previous, plan, s, cmd, &keep) else { return .unavailable("no buffers for the tiles") }
+            guard let t = self.cut(previous, plan, s, cutting, &keep) else { return .unavailable("no buffers for the tiles") }
             before = t
         }
-        guard let after = cut(current, plan, s, cmd, &keep) else { return .unavailable("no buffers for the tiles") }
+        guard let after = self.cut(current, plan, s, cutting, &keep) else { return .unavailable("no buffers for the tiles") }
+        cutting.commit()
+        cutting.waitUntilCompleted()
+        guard cutting.status == .completed else { return .unavailable("the GPU pass failed: \(cutting.error?.localizedDescription ?? "?")") }
 
         // Times that move with the stream; the generated frame's lies between them.
         let step = Int64(max(2, Int32(truncatingIfNeeded: currentRTP &- previousRTP)))
         let t1 = Int64(currentRTP) + (1 << 33), t0 = t1 - step
         var made: [CVPixelBuffer] = []
+        let done = DispatchGroup()
+        let failure = Failure()
+        // All the tiles are asked for at once, each of its own session.
         for i in plan.tiles.indices {
             guard let out = Self.buffer(from: s.destinationPool),
                   let a = VTFrameProcessorFrame(buffer: before[i], presentationTimeStamp: CMTime(value: t0, timescale: 90_000)),
                   let b = VTFrameProcessorFrame(buffer: after[i], presentationTimeStamp: CMTime(value: t1, timescale: 90_000)),
                   let d = VTFrameProcessorFrame(buffer: out, presentationTimeStamp: CMTime(value: t0 + CMTimeValue(Double(step) * Double(phase)), timescale: 90_000)),
                   let params = VTLowLatencyFrameInterpolationParameters(sourceFrame: b, previousFrame: a, interpolationPhase: [phase], destinationFrames: [d])
-            else { return .unavailable("no buffers for the tiles") }
-            s.processors[i].process(with: cmd, parameters: params)
+            else { done.wait(); return .unavailable("no buffers for the tiles") }
+            done.enter()
+            if let reason = IGLCatchingException({ s.processors[i].process(parameters: params) { _, error in
+                if let error { failure.set(error.localizedDescription) }
+                done.leave()
+            } }) {
+                failure.set(reason)
+                done.leave()
+            }
             made.append(out)
         }
+        done.wait()
+        if let reason = failure.reason {
+            // It costs this frame; a new session is tried, but not over and over: each holds a model.
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - lastRestart > 5 {
+                lastRestart = now
+                log("FrameGen", "the interpolator failed (\(reason)); starting a new session")
+                restart()
+            }
+            return .unavailable("the interpolator failed: \(reason)")
+        }
+        guard let cmd = commandQueue.makeCommandBuffer() else { return .unavailable("no command buffer") }
         guard let output = Self.buffer(from: s.outputPool), compose(made, into: output, plan, cmd, &keep) else { return .unavailable("no buffer for the picture") }
         cmd.commit()
         cmd.waitUntilCompleted()
@@ -483,6 +512,27 @@ final class FrameInterpolationEngine: @unchecked Sendable {
             if let v = CVBufferCopyAttachment(current, k, nil) { CVBufferSetAttachment(output, k, v, .shouldPropagate) }
         }
         return .frame(output, plan)
+    }
+
+    /// What went wrong in any of the tiles, from whichever thread says so.
+    private final class Failure: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: String?
+        func set(_ reason: String) { lock.lock(); value = value ?? reason; lock.unlock() }
+        var reason: String? { lock.lock(); defer { lock.unlock() }; return value }
+    }
+
+    /// A new session for the same picture, after the old one failed: the next `generate` starts it.
+    private func restart() {
+        lock.lock()
+        let old = session
+        session = nil
+        pendingKey = nil
+        lock.unlock()
+        cached = nil
+        // Not ended on this thread: a session in a state to raise exceptions may do it again there.
+        // Nor on the queue that starts sessions: if ending one never returns, the next must still start.
+        DispatchQueue.global(qos: .utility).async { old?.processors.forEach { p in _ = IGLCatchingException({ p.endSession() }) } }
     }
 
     /// Lets go of the sessions (each holds a model) and the cached tiles.

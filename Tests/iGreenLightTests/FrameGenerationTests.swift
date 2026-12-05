@@ -479,6 +479,24 @@ import WebRTC
     }
 
     /// What a generated frame costs, for the record (the budget is one 30 fps frame, 33 ms).
+    /// Past 65,536 generated tiles in one process: where the interpolator, asked the way 0.6.2 asked it,
+    /// raised an exception that ended the app. Takes a few minutes.
+    @Test func itGoesOnPastSixtyFiveThousandTiles() throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let engine = try #require(FrameInterpolationEngine(device: device))
+        let frames = try (0..<4).map { try Self.frame(640, 368, squareAt: 100 + $0 * 24) }
+        _ = try Self.generate(engine, frames[0], frames[1], .fast)
+        var notMade = 0, why = ""
+        for i in 0..<80_000 {
+            autoreleasepool {
+                if case .unavailable(let w) = engine.generate(previous: frames[i % 4], current: frames[(i + 1) % 4], previousRTP: 0, currentRTP: 3000, mode: .fast) { notMade += 1; why = w }
+            }
+        }
+        print(String(format: "past the limit: %d of 80000 not made %@, %.0f MB", notMade, why, Self.footprint()))
+        #expect(notMade == 0)
+    }
+
     @Test func whatAGeneratedFrameCosts() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
