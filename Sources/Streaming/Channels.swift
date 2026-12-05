@@ -206,6 +206,27 @@ final class InputChannel: DataChannel {
         let gamepadIndex: Int
         let leftMotor: Float, rightMotor: Float, leftTrigger: Float, rightTrigger: Float
         let durationMs: Int, delayMs: Int, repeatCount: Int
+
+        /// What each motor plays, as xbox.com/play does it (its `playVibration`): a pad with trigger motors gets the
+        /// four values as sent; one without gets part of the trigger rumble folded into the right (light) motor.
+        func motors(hasTriggers: Bool) -> (left: Float, right: Float, leftTrigger: Float, rightTrigger: Float) {
+            if hasTriggers { return (leftMotor, rightMotor, leftTrigger, rightTrigger) }
+            let room = rightMotor < 0.6 ? (0.6 - rightMotor) / 2 : 0
+            let fold = min(room, (leftTrigger + rightTrigger) / 4)
+            return (leftMotor, min(1, rightMotor + fold), 0, 0)
+        }
+
+        /// When the motors run, in seconds from the report: after the delay, then `repeatCount` more times with the
+        /// delay between them (the web player's timer fires every delay + duration). A run longer than Core Haptics
+        /// allows one continuous event (30 s) comes as pieces back to back.
+        var pulses: [(start: Double, duration: Double)] {
+            guard durationMs > 0 else { return [] }
+            let delay = Double(delayMs) / 1000, duration = Double(durationMs) / 1000, longest = 30.0
+            return (0...repeatCount).flatMap { n -> [(start: Double, duration: Double)] in
+                let start = delay + Double(n) * (delay + duration)
+                return stride(from: 0, to: duration, by: longest).map { (start + $0, min(longest, duration - $0)) }
+            }
+        }
     }
 
     private var sequence: UInt32 = 0
@@ -245,6 +266,8 @@ final class InputChannel: DataChannel {
         func u32(_ o: Int) -> Int { Int(b[o]) | Int(b[o + 1]) << 8 | Int(b[o + 2]) << 16 | Int(b[o + 3]) << 24 }
         let type = b[0]   // Greenlight reads the report type as the first byte
         if type == UInt8(ReportType.vibration.rawValue), b.count >= 13 {
+            // The only vibration type there is: four motor rumble.
+            guard b[2] == 0 else { DiagnosticsRecorder.current?.noteUnhandled("vibration type \(b[2])"); return }
             let v = Vibration(gamepadIndex: Int(b[3]), leftMotor: Float(b[4]) / 100, rightMotor: Float(b[5]) / 100,
                               leftTrigger: Float(b[6]) / 100, rightTrigger: Float(b[7]) / 100,
                               durationMs: u16(8), delayMs: u16(10), repeatCount: Int(b[12]))

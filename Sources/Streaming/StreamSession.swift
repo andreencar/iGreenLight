@@ -587,6 +587,7 @@ final class StreamSession: ObservableObject {
 
     private func teardown() {
         stopped = true
+        GamepadInput.shared.stopRumble()
         applyAWDLHold()
         if let rec = recorder {
             let reason: String

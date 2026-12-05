@@ -7,8 +7,10 @@ final class GamepadInput: @unchecked Sendable {
     static let shared = GamepadInput()
 
     private let lock = NSLock()
-    private var engines: [ObjectIdentifier: CHHapticEngine] = [:]
-    private var players: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
+    /// One motor of one controller (or the phone's engine, owned by `self`).
+    private struct Motor: Hashable { let owner: ObjectIdentifier; let locality: GCHapticsLocality }
+    private var engines: [Motor: CHHapticEngine] = [:]
+    private var players: [Motor: CHHapticPatternPlayer] = [:]
     var deadzone: Float = 0.08
     /// Controllers by slot: the gamepad index the console sees. A controller keeps its slot for as long as it is
     /// connected (another one disconnecting doesn't move it); a new one takes the lowest free slot of the four.
@@ -18,7 +20,10 @@ final class GamepadInput: @unchecked Sendable {
     init() {
         GCController.shouldMonitorBackgroundEvents = true
         NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] n in
-            if let c = n.object as? GCController { log("Gamepad", "connected: \(c.vendorName ?? "?") (\(c.productCategory))") }
+            if let c = n.object as? GCController {
+                let motors = c.haptics?.supportedLocalities.map(\.rawValue).sorted().joined(separator: ", ") ?? "none"
+                log("Gamepad", "connected: \(c.vendorName ?? "?") (\(c.productCategory)), rumble motors: \(motors)")
+            }
             self?.refreshControllers()
         }
         NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] n in
@@ -40,8 +45,8 @@ final class GamepadInput: @unchecked Sendable {
         connected = kept.sorted { $0.slot < $1.slot }
         // A controller that left takes its haptic engine with it; a reconnect gets a fresh one. (The phone's own engine stays.)
         let alive = Set(kept.map { ObjectIdentifier($0.controller) }).union([ObjectIdentifier(self)])
-        engines = engines.filter { alive.contains($0.key) }
-        players = players.filter { alive.contains($0.key) }
+        engines = engines.filter { alive.contains($0.key.owner) }
+        players = players.filter { alive.contains($0.key.owner) }
     }
 
     private var slots: [(slot: Int, controller: GCController)] { lock.lock(); defer { lock.unlock() }; return connected }
@@ -104,21 +109,35 @@ final class GamepadInput: @unchecked Sendable {
         }
     }
 
-    /// Plays a rumble report from the console (Greenlight gamepad.ts handleVibration).
+    /// Plays a rumble report from the console the way xbox.com/play does: each motor gets its own value (left and right
+    /// handle, and the triggers where the pad has trigger motors), a new report replaces the one playing, and a repeat
+    /// count plays it again. A pad with one actuator, and the phone, get the stronger of the two handle values.
     func vibrate(_ v: InputChannel.Vibration) {
         guard AppSettings.shared.vibration else { return }
         let list = slots
-        let id: ObjectIdentifier
-        let makeEngine: () -> CHHapticEngine?
+        let owner: ObjectIdentifier
+        // A controller's motors take an intensity and nothing else (as SDL and Apple's rumble sample drive them);
+        // the phone's Taptic Engine also takes a sharpness, which tells the light motor from the heavy one.
+        var outputs: [(locality: GCHapticsLocality, intensity: Float, sharpness: Float?)]
+        let makeEngine: (GCHapticsLocality) -> CHHapticEngine?
         if let controller = list.first(where: { $0.slot == v.gamepadIndex })?.controller, let haptics = controller.haptics {
-            id = ObjectIdentifier(controller)
-            makeEngine = { haptics.createEngine(withLocality: .default) }
+            owner = ObjectIdentifier(controller)
+            let has = haptics.supportedLocalities
+            let triggers = has.contains(.leftTrigger) && has.contains(.rightTrigger)
+            let m = v.motors(hasTriggers: triggers)
+            // Left is the heavy low-frequency motor, right the light one.
+            outputs = has.contains(.leftHandle) && has.contains(.rightHandle)
+                ? [(.leftHandle, m.left, nil), (.rightHandle, m.right, nil)] : [(.default, max(m.left, m.right), nil)]
+            if triggers { outputs += [(.leftTrigger, m.leftTrigger, nil), (.rightTrigger, m.rightTrigger, nil)] }
+            makeEngine = { haptics.createEngine(withLocality: $0) }
         } else {
             #if os(iOS)
             // No controller (on-screen controls): rumble with the phone's own Taptic Engine.
             guard list.isEmpty, v.gamepadIndex == 0, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
-            id = ObjectIdentifier(self)
-            makeEngine = {
+            owner = ObjectIdentifier(self)
+            let m = v.motors(hasTriggers: false)
+            outputs = [(.default, max(m.left, m.right), m.right > m.left ? 0.8 : 0.3)]
+            makeEngine = { _ in
                 let e = try? CHHapticEngine()
                 e?.playsHapticsOnly = true
                 return e
@@ -127,29 +146,40 @@ final class GamepadInput: @unchecked Sendable {
             return
             #endif
         }
+        let pulses = v.pulses
         lock.lock(); defer { lock.unlock() }
-        do {
-            let engine: CHHapticEngine
-            if let e = engines[id] { engine = e } else {
-                guard let e = makeEngine() else { return }
-                e.isAutoShutdownEnabled = true
-                try e.start()
-                engines[id] = e
-                engine = e
+        for out in outputs {
+            let key = Motor(owner: owner, locality: out.locality)
+            try? players[key]?.stop(atTime: CHHapticTimeImmediate)
+            players[key] = nil
+            guard out.intensity > 0, !pulses.isEmpty else { continue }
+            do {
+                let engine: CHHapticEngine
+                if let e = engines[key] { engine = e } else {
+                    guard let e = makeEngine(out.locality) else { continue }
+                    e.isAutoShutdownEnabled = true
+                    try e.start()
+                    engines[key] = e
+                    engine = e
+                }
+                var parameters = [CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, out.intensity))]
+                if let sharpness = out.sharpness { parameters.append(CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness)) }
+                let events = pulses.map {
+                    CHHapticEvent(eventType: .hapticContinuous, parameters: parameters, relativeTime: $0.start, duration: $0.duration)
+                }
+                let player = try engine.makePlayer(with: CHHapticPattern(events: events, parameters: []))
+                try player.start(atTime: CHHapticTimeImmediate)
+                players[key] = player
+            } catch {
+                log("Gamepad", "haptics error (\(out.locality.rawValue)): \(error.localizedDescription)")
             }
-            let intensity = max(v.leftMotor, v.rightMotor, v.leftTrigger, v.rightTrigger)
-            try? players[id]?.stop(atTime: CHHapticTimeImmediate)
-            guard intensity > 0, v.durationMs > 0 else { players[id] = nil; return }
-            let sharp = v.rightMotor > v.leftMotor ? 0.8 : 0.3
-            let event = CHHapticEvent(eventType: .hapticContinuous,
-                                      parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, intensity)),
-                                                   CHHapticEventParameter(parameterID: .hapticSharpness, value: Float(sharp))],
-                                      relativeTime: Double(v.delayMs) / 1000, duration: Double(v.durationMs) / 1000)
-            let player = try engine.makeAdvancedPlayer(with: CHHapticPattern(events: [event], parameters: []))
-            try player.start(atTime: CHHapticTimeImmediate)
-            players[id] = player
-        } catch {
-            log("Gamepad", "haptics error: \(error.localizedDescription)")
         }
+    }
+
+    /// Stops every motor: the stream ended, so no report will come to stop them.
+    func stopRumble() {
+        lock.lock(); defer { lock.unlock() }
+        for player in players.values { try? player.stop(atTime: CHHapticTimeImmediate) }
+        players.removeAll()
     }
 }

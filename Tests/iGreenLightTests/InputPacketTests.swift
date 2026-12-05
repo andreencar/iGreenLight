@@ -90,4 +90,34 @@ import Testing
         #expect(m.leftX == -1)
         #expect(m.leftTrigger == 0.9)
     }
+
+    private func rumble(_ l: Float, _ r: Float, _ lt: Float, _ rt: Float, duration: Int = 100, delay: Int = 0, repeats: Int = 0) -> InputChannel.Vibration {
+        InputChannel.Vibration(gamepadIndex: 0, leftMotor: l, rightMotor: r, leftTrigger: lt, rightTrigger: rt,
+                               durationMs: duration, delayMs: delay, repeatCount: repeats)
+    }
+
+    @Test func rumbleKeepsFourMotorsOnAPadWithTriggerMotors() {
+        let m = rumble(0.5, 0.2, 1, 0.4).motors(hasTriggers: true)
+        #expect(m.left == 0.5 && m.right == 0.2 && m.leftTrigger == 1 && m.rightTrigger == 0.4)
+    }
+
+    /// The numbers xbox.com/play gets: weak = right + min((0.6 - right) / 2, (lt + rt) / 4).
+    @Test func rumbleFoldsTriggersIntoTheRightMotorWithoutTriggerMotors() {
+        let quiet = rumble(0.5, 0.2, 1, 1).motors(hasTriggers: false)
+        #expect(quiet.left == 0.5 && quiet.leftTrigger == 0 && quiet.rightTrigger == 0)
+        #expect(abs(quiet.right - 0.4) < 1e-6)                       // room (0.2) is the smaller
+        #expect(abs(rumble(0, 0, 0.2, 0.2).motors(hasTriggers: false).right - 0.1) < 1e-6)   // trigger share (0.1) is the smaller
+        #expect(rumble(0, 0.7, 1, 1).motors(hasTriggers: false).right == 0.7)                 // already strong: nothing added
+    }
+
+    @Test func rumbleRepeatsWithTheDelayBetweenPulses() {
+        let p = rumble(1, 0, 0, 0, duration: 100, delay: 50, repeats: 2).pulses
+        #expect(p.count == 3)
+        #expect(zip(p, [0.05, 0.2, 0.35]).allSatisfy { abs($0.start - $1) < 1e-9 && abs($0.duration - 0.1) < 1e-9 })
+        #expect(rumble(1, 0, 0, 0).pulses.count == 1)
+        #expect(rumble(1, 0, 0, 0, duration: 0).pulses.isEmpty)
+        // Longer than one continuous haptic event may be: 30 s + 30 s + 5 s, back to back.
+        let long = rumble(1, 0, 0, 0, duration: 65_000).pulses
+        #expect(long.map(\.start) == [0, 30, 60] && long.map(\.duration) == [30, 30, 5])
+    }
 }
