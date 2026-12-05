@@ -53,14 +53,14 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 - **Sharper colour edges**: colour is rebuilt along brightness edges, so red text and saturated outlines don't smear.
 - **Debanding** for skies, fog and dark fades, and **contrast-adaptive sharpening** with a 0–10 setting that backs off by itself when the stream is heavily compressed.
 - **HDR highlight expansion** on displays with headroom, and **ambient bars** that fill the letterbox with a soft glow in the colours of the picture's edge.
-- Fit, zoom or stretch, and an experimental 16:10 request.
+- Fit, zoom or stretch.
 
 ### ⚡ Responsiveness
 
 - **Frames are drawn the moment they are decoded**, not at the display's next tick.
 - **Fast freeze recovery**: a stalled picture asks for a fresh keyframe after about a quarter of a second.
-- **Optional smooth frame pacing** for an even rhythm in steady camera movement.
-- **Protect frame rate**: the upscaler steps down by itself when the device runs hot, and back up when it has cooled.
+- **Optional even frame timing** ("Even out frame timing") for a steady rhythm in camera movement.
+- **The frame rate is protected**: the upscaler steps down by itself when the device runs hot, and back up when it has cooled.
 - **Mac on Wi-Fi**: AirDrop's radio hopping (AWDL) is kept off while you play, because it shows up as latency spikes.
 
 ### 🎮 Input
@@ -84,6 +84,26 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 *The on-screen gamepad, for when the controller is in another room.*
 
 </div>
+
+## New in 0.6.7
+
+The settings, gone through one by one: fewer of them, none that fights another, and each named for what it does.
+
+- **One choice for the keyboard and mouse** instead of three switches that overrode each other: not used, the
+  keyboard as a controller, keyboard and mouse as a controller (the mouse aims), or both sent to the game as
+  themselves. What you had chosen before carries over.
+- **Rows show only when they can do something.** The mouse aim options appear with mouse aim, "keep the GPU awake"
+  with frame generation, the Spatial Fill options with the modes that use them, ambient bars with Fit, and the two
+  that look after the picture by themselves with an upscaler or sharpening to look after. "Even out frame timing"
+  is greyed out while frame generation is on, and the AWDL switch until its helper is.
+- **"Draw frames as they arrive" is gone**: it is simply what the app does. If you had switched it off, frames are
+  now drawn as they arrive for you too.
+- **Plainer names**: "Lower the upscaler when the device is hot or slow" (was Protect frame rate), "Sharpen less
+  while the stream is blocky" (Adaptive sharpening), "Even out frame timing" (Smooth frame pacing), "Vibrate when
+  the game rumbles" (Controller vibration), "Tap feedback on on-screen buttons", "Connect straight to the console on
+  your network" (the ICE candidate one) and "Remote Play: ask again when the console lowers the resolution".
+- The 16:10 request moved to Diagnostics, next to the reported display size that overrides it, and the experimental
+  sections moved to the end of the list.
 
 ## New in 0.6.6
 
