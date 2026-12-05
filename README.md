@@ -105,6 +105,14 @@ The settings, gone through one by one: fewer of them, none that fights another, 
 - The 16:10 request moved to Diagnostics, next to the reported display size that overrides it, and the experimental
   sections moved to the end of the list.
 
+And rumble, played the way xbox.com/play plays it:
+
+- **Each motor gets its own value.** The heavy left and the light right motor are driven separately, and the
+  trigger motors too on a controller that has them. Before, all of it went to the controller as one strength.
+- On a controller without trigger motors, part of the trigger rumble goes to the right motor, so it isn't lost.
+- A rumble the game asks to repeat is repeated, with its pauses, and a long one plays to its end.
+- The motors stop when the stream ends, instead of running on with nothing left to stop them.
+
 ## New in 0.6.6
 
 Frame generation, tested all the way to the display on streams that are not nice (late, lost and bunched frames,
