@@ -3,6 +3,10 @@ import CoreVideo
 import CoreGraphics
 import ImageIO
 import Metal
+import MetalKit
+#if os(macOS)
+import AppKit
+#endif
 import QuartzCore
 import Testing
 import WebRTC
@@ -529,6 +533,58 @@ import WebRTC
         #expect(halfReal.real == 15 && halfReal.shown == 15)
         #expect(repeats.real == 30 && repeats.shown == 30)
     }
+
+    #if os(macOS)
+    /// The whole way to the glass: a 30 fps game in a 60 fps 1080p stream, given to the renderer as the decoder
+    /// gives it, drawn into a window that covers the screen with the picture settings this Mac has, and counted
+    /// by what the display reports having shown. Puts a window on the screen for some seconds a mode.
+    @Test(arguments: [FrameGeneration.off, .fastest, .fast, .balanced, .sharp])
+    func whatReachesTheDisplay(_ mode: FrameGeneration) async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let renderer = try MetalVideoRenderer()
+        let settings = AppSettings.shared
+        renderer.scaling = settings.scaling; renderer.upscaler = settings.upscaler; renderer.deband = settings.deband
+        renderer.sharpness = settings.sharpness; renderer.edr = settings.edrExpansion; renderer.framePacing = settings.framePacing
+        renderer.drawOnArrival = settings.drawOnArrival; renderer.chromaUpsampling = settings.chromaUpsampling
+        renderer.frameGeneration = mode
+        renderer.frameGenerationKeepsGPUAwake = settings.frameGenerationKeepAwake
+        renderer.frameCounter.enabled = true
+        let window = await MainActor.run { () -> NSWindow in
+            let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1728, height: 1117)
+            let w = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let v = MTKView(frame: NSRect(origin: .zero, size: frame.size))
+            renderer.configure(v)
+            w.contentView = v
+            w.isReleasedWhenClosed = false
+            w.orderFrontRegardless()
+            return w
+        }
+        let pictures = try (0..<8).map { try Self.frame(1920, 1080, squareAt: 200 + $0 * 64) }
+        var readings: [(real: Int, shown: Int)] = []
+        let start = Date(), seconds = 9
+        for i in 0..<(seconds * 60) {
+            autoreleasepool {
+                let n = i / 2
+                let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pictures[n % 14 < 8 ? n % 14 : 14 - n % 14]), rotation: ._0, timeStampNs: Int64(i) * 16_666_667)
+                frame.timeStamp = Int32(90_000 + i * 1500)
+                renderer.renderFrame(frame)
+            }
+            // Once the model is loaded and the counter's two seconds are full: a reading a second.
+            if i >= 300, i % 60 == 0 { readings.append(renderer.frameCounter.reading(at: CACurrentMediaTime())) }
+            try await Task.sleep(until: .now + .seconds(max(0, start.addingTimeInterval(Double(i + 1) / 60).timeIntervalSinceNow)), clock: .continuous)
+        }
+        readings.append(renderer.frameCounter.reading(at: CACurrentMediaTime()))
+        let size = await MainActor.run { () -> String in
+            let s = (window.contentView as? MTKView)?.drawableSize ?? .zero
+            window.close()
+            return "\(Int(s.width))x\(Int(s.height))"
+        }
+        print("on the display, \(mode.rawValue), 1080p to \(size): real / real + generated a second: \(readings.map { "\($0.real)/\($0.shown)" }.joined(separator: " ")); \(renderer.frameGenerationStatus); render \(renderer.timingSummary); pacing \(renderer.pacingSummary)")
+        let worst = readings.map(\.shown).min() ?? 0, real = readings.map(\.real).min() ?? 0
+        #expect(real >= 29, "the game's own pictures: \(real) a second on the display")
+        if mode != .off { #expect(worst >= 58, "\(worst) frames a second on the display, of 60") }
+    }
+    #endif
 
     @Test func whatAGeneratedFrameCosts() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
