@@ -85,6 +85,11 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
+## New in 0.6.5
+
+The frame rate counter now counts a frame only once the display reports having shown it, the game's and the
+generated ones alike: a generated frame that was made but never reached the screen is not in the number.
+
 ## New in 0.6.4
 
 A frame rate counter, small, at the top right of the stream (Settings, or the options over the stream): the frames a
