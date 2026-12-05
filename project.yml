@@ -58,8 +58,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.6.1"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "0.6.2"
+        CFBundleVersion: "9"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.
@@ -128,8 +128,8 @@ targets:
       path: Platforms/iOS/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.6.1"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "0.6.2"
+        CFBundleVersion: "9"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.

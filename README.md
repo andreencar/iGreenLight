@@ -85,12 +85,16 @@ neither. It is written for Apple hardware and uses what that hardware is good at
 
 </div>
 
-## New in 0.6.1
+## New in 0.6.2
 
 Frame generation (experimental) is smoother and no longer tied to 30 fps. It fills in whenever the game runs below
 60 fps, whatever its rate, and times every frame by the stream's own timestamps instead of by when it happened to
 arrive: a late or lost frame no longer breaks the rhythm, and on a 120 Hz display the frames land exactly two
 refreshes apart. A game whose repeated frames the encoder touched up is now recognised as running below 60.
+
+Switched on, it stays on: nothing turns it off again but the setting. And it keeps the GPU from resting between
+frames, which makes each generated frame two to three times faster and shows the real ones 15 to 25 ms sooner (a
+switch next to the setting turns that off, for the battery's sake).
 
 Four modes trade speed for sharpness: Fastest makes the extra frame at 576p and scales it up, Fast at 720p, Balanced
 at three quarters of the stream's size in four tiles, Sharp at full size in four tiles. It is under Settings →
@@ -98,7 +102,7 @@ Experimental: Frame generation and in the stream menu, and it needs macOS 26 or 
 
 > [!NOTE]
 > Frame generation is off by default and new. It shows each real frame later (half a frame, the time the generated
-> one takes, and what late frames from the network need), and it turns itself off if the device can't keep up. If
+> one takes, and what late frames from the network need), also for a game that already runs at 60 fps. If
 > it misbehaves on your setup, turn it off and [tell us](https://github.com/andreencar/iGreenLight/issues).
 
 Also since 0.5: mouse aim with a shorter, adaptive speed window, separate vertical and aiming speeds and fast flicks
