@@ -104,6 +104,37 @@ import WebRTC
         #expect(watch.change(to: moved)?.isRepeat == false)
     }
 
+    // MARK: Where the tests can run
+
+    /// A virtual machine (GitHub's runners are) has neither the interpolation model nor a display that reports
+    /// what it showed, so the tests that need them are skipped there. On a real Mac or iPhone they always run:
+    /// a model that stops working there is a failure, not a skip.
+    enum Host {
+        static let noModel: Comment = "a virtual machine where VideoToolbox's interpolation model doesn't run"
+        static let noDisplay: Comment = "a virtual machine: its display doesn't report what it showed"
+
+        static let isVirtualMachine: Bool = {
+            var present: Int32 = 0
+            var size = MemoryLayout<Int32>.size
+            return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present != 0
+        }()
+
+        static var hasARealDisplay: Bool { !isVirtualMachine }
+
+        /// In a virtual machine: asks the interpolator for one small frame and sees whether it comes.
+        static let runsTheModel: Bool = {
+            guard isVirtualMachine else { return true }
+            #if targetEnvironment(simulator)
+            return false
+            #else
+            guard #available(macOS 26.0, iOS 26.0, *), let device = MTLCreateSystemDefaultDevice(),
+                  let engine = FrameInterpolationEngine(device: device),
+                  let a = try? frame(640, 368, squareAt: 200), let b = try? frame(640, 368, squareAt: 232) else { return false }
+            return (try? generate(engine, a, b, .fastest)) != nil
+            #endif
+        }()
+    }
+
     // MARK: The GPU passes and the interpolator
 
     /// A full-range NV12 frame: a soft, non-repeating background and a bright 96 px square at `squareAt`.
@@ -170,7 +201,7 @@ import WebRTC
 
     /// A square that moves 64 px between two frames is halfway in the generated one, in both modes and at
     /// both sizes, and stays in one piece where it crosses the seam between two tiles.
-    @Test(arguments: [(1920, 1080, FrameGeneration.fast), (1920, 1080, .sharp), (2560, 1440, .fast), (2560, 1440, .balanced), (2560, 1440, .sharp), (1280, 720, .sharp)])
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel), arguments: [(1920, 1080, FrameGeneration.fast), (1920, 1080, .sharp), (2560, 1440, .fast), (2560, 1440, .balanced), (2560, 1440, .sharp), (1280, 720, .sharp)])
     func theGeneratedFrameLiesHalfwayBetweenItsNeighbours(_ w: Int, _ h: Int, _ mode: FrameGeneration) throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
@@ -188,7 +219,7 @@ import WebRTC
     }
 
     /// A picture that doesn't move comes back as it was, tiles, seams and scaling included.
-    @Test(arguments: [(1920, 1080, FrameGeneration.fast, 2.5), (1920, 1080, .sharp, 1.0), (2560, 1440, .sharp, 2.0)])
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel), arguments: [(1920, 1080, FrameGeneration.fast, 2.5), (1920, 1080, .sharp, 1.0), (2560, 1440, .sharp, 2.0)])
     func aStillPictureComesBackAsItWas(_ w: Int, _ h: Int, _ mode: FrameGeneration, _ tolerance: Double) throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
@@ -214,7 +245,7 @@ import WebRTC
     }
 
     /// A long run must not grow: frames, tiles and textures are all given back.
-    @Test(arguments: [(1920, 1080, FrameGeneration.sharp), (1920, 1080, .fast)])
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel), arguments: [(1920, 1080, FrameGeneration.sharp), (1920, 1080, .fast)])
     func aLongRunDoesNotGrow(_ w: Int, _ h: Int, _ mode: FrameGeneration) throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
@@ -272,7 +303,7 @@ import WebRTC
         return seen
     }
 
-    @Test func a30FpsGameInA60FpsStreamGetsAGeneratedFrameBetweenEveryTwoPictures() throws {
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel)) func a30FpsGameInA60FpsStreamGetsAGeneratedFrameBetweenEveryTwoPictures() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let seen = try run(pictureEvery: 2, frames: 240)
         // In order, whatever queue each came from.
@@ -293,7 +324,7 @@ import WebRTC
         #expect(abs(between - (before + after) / 2) < 4 && abs(after - before) > 8, "square at \(between), neighbours \(before) and \(after)")
     }
 
-    @Test func aLostFrameAndUnevenArrivalsDontBreakTheRhythm() throws {
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel)) func aLostFrameAndUnevenArrivalsDontBreakTheRhythm() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         // Every other picture arrives 8 ms late, and picture 80 is lost on the way.
         let seen = try run(pictureEvery: 2, frames: 240, lost: [80], jitter: 0.008)
@@ -352,7 +383,7 @@ import WebRTC
         return (sum / Double(w * h), boosted / Double(w * h), top)
     }
 
-    @Test func aGeneratedFrameIsAsBrightAsItsNeighbours() throws {
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel)) func aGeneratedFrameIsAsBrightAsItsNeighbours() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
         let engine = try #require(FrameInterpolationEngine(device: device))
@@ -460,7 +491,7 @@ import WebRTC
     /// What a generated frame costs, for the record (the budget is one 30 fps frame, 33 ms).
     /// Past 65,536 generated tiles in one process: where the interpolator, asked the way 0.6.2 asked it,
     /// raised an exception that ended the app. Takes a few minutes.
-    @Test func itGoesOnPastSixtyFiveThousandTiles() throws {
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel)) func itGoesOnPastSixtyFiveThousandTiles() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
         let engine = try #require(FrameInterpolationEngine(device: device))
@@ -513,7 +544,7 @@ import WebRTC
     /// The whole way to the glass: a 30 fps game in a 60 fps 1080p stream, given to the renderer as the decoder
     /// gives it, drawn into a window that covers the screen with the picture settings this Mac has, and counted
     /// by what the display reports having shown. Puts a window on the screen for some seconds a mode.
-    @Test(arguments: [FrameGeneration.off, .fastest, .fast, .balanced, .sharp])
+    @Test(.enabled(if: Host.hasARealDisplay, Host.noDisplay), arguments: [FrameGeneration.off, .fastest, .fast, .balanced, .sharp])
     func whatReachesTheDisplay(_ mode: FrameGeneration) async throws {
         guard #available(macOS 26.0, *) else { return }
         let renderer = try MetalVideoRenderer()
@@ -649,7 +680,7 @@ import WebRTC
 
     /// The whole way to the glass, with streams as they come: late, lost, bunched, touched up, at any rate.
     /// A window covers the screen for some ten seconds a stream.
-    @Test(arguments: rough)
+    @Test(.enabled(if: Host.hasARealDisplay, Host.noDisplay), arguments: rough)
     func aRoughStreamReachesTheDisplay(_ stream: Rough) async throws {
         guard #available(macOS 26.0, *) else { return }
         // `TEST_RUNNER_ROUGH="bad link" xcodebuild test …` runs only the streams whose name has that in it.
@@ -740,7 +771,7 @@ import WebRTC
     }
     #endif
 
-    @Test func whatAGeneratedFrameCosts() throws {
+    @Test(.enabled(if: Host.runsTheModel, Host.noModel)) func whatAGeneratedFrameCosts() throws {
         guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let device = try #require(MTLCreateSystemDefaultDevice())
         let engine = try #require(FrameInterpolationEngine(device: device))
