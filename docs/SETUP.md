@@ -43,7 +43,8 @@ a 1024 px artwork file, which is not in the repository.
 Both apps use the same console-style interface (`Sources/UI/XboxTheme.swift`) and can be driven entirely with a controller
 (`Sources/Input/PadNavigator.swift`): D-pad or left stick to move, A to select, B to go back, LB / RB to switch tabs,
 left / right to change a setting. The arrow keys, Return and Escape do the same. During a stream the controller belongs to
-the game; clicking both sticks together (L3 + R3) opens the stream menu. The Microsoft sign-in page is a web page and still
+the game; holding Menu (≡) for a little over half a second opens the stream menu, and a shorter press reaches the
+game when you let go. The Microsoft sign-in page is a web page and still
 needs touch or a mouse. `--ui-demo` (debug builds) shows the signed-in screens with made-up consoles and games.
 
 ### iPhone and iPad differences

@@ -46,10 +46,35 @@ final class GamepadInput: @unchecked Sendable {
         // A controller that left takes its haptic engine with it; a reconnect gets a fresh one. (The phone's own engine stays.)
         let alive = Set(kept.map { ObjectIdentifier($0.controller) }).union([ObjectIdentifier(self)])
         engines = engines.filter { alive.contains($0.key.owner) }
+        let pads = Set(present.compactMap { $0.extendedGamepad.map(ObjectIdentifier.init) })
+        holdLock.lock(); holds = holds.filter { pads.contains($0.key) }; holdLock.unlock()
         players = players.filter { alive.contains($0.key.owner) }
     }
 
     private var slots: [(slot: Int, controller: GCController)] { lock.lock(); defer { lock.unlock() }; return connected }
+
+    // MARK: Menu held for the stream menu
+    private let holdLock = NSLock()
+    private var holds: [ObjectIdentifier: MenuHold] = [:]
+    private var holdOpened = false
+
+    /// Whether the game is to see this pad's Menu as pressed. Both the input loop and `PadNavigator` call it, each
+    /// at its own rate, so that the two agree on what was a press and what a hold.
+    @discardableResult
+    func menuForGame(_ g: GCExtendedGamepad) -> Bool {
+        holdLock.lock(); defer { holdLock.unlock() }
+        let key = ObjectIdentifier(g)
+        let (send, opened) = holds[key, default: MenuHold()].update(menu: g.buttonMenu.isPressed, view: g.buttonOptions?.isPressed ?? false, now: ProcessInfo.processInfo.systemUptime)
+        if opened { holdOpened = true }
+        return send
+    }
+
+    /// True once for each hold of Menu that became one.
+    func takeMenuHold() -> Bool {
+        holdLock.lock(); defer { holdLock.unlock() }
+        defer { holdOpened = false }
+        return holdOpened
+    }
 
     /// Up to four extended gamepads, by slot.
     var controllers: [GCController] { slots.map(\.controller) }
@@ -94,7 +119,7 @@ final class GamepadInput: @unchecked Sendable {
             f.leftShoulder = g.leftShoulder.isPressed; f.rightShoulder = g.rightShoulder.isPressed
             f.leftThumb = g.leftThumbstickButton?.isPressed ?? false
             f.rightThumb = g.rightThumbstickButton?.isPressed ?? false
-            f.menu = g.buttonMenu.isPressed
+            f.menu = menuForGame(g)
             f.view = g.buttonOptions?.isPressed ?? false
             f.nexus = g.buttonHome?.isPressed ?? false
             f.dpadUp = g.dpad.up.isPressed; f.dpadDown = g.dpad.down.isPressed
@@ -181,5 +206,45 @@ final class GamepadInput: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         for player in players.values { try? player.stop(atTime: CHHapticTimeImmediate) }
         players.removeAll()
+    }
+}
+
+/// Tells a press of Menu (≡) from a hold, for one controller: holding it opens the stream menu. The game is
+/// told nothing while that is undecided: a press let go in time reaches
+/// it as a short press afterwards, a hold never does. Menu pressed with View is the Xbox button, as it always was.
+struct MenuHold {
+    static let holdTime: TimeInterval = 0.6
+    /// How long the press the game gets lasts.
+    static let tapTime: TimeInterval = 0.1
+
+    private enum Phase: Equatable { case idle, undecided(since: TimeInterval), held, passed, tap(until: TimeInterval) }
+    private var phase = Phase.idle
+
+    /// `send`: whether the game is to see Menu as pressed. `opened`: the hold has just become one.
+    mutating func update(menu: Bool, view: Bool, now: TimeInterval) -> (send: Bool, opened: Bool) {
+        if case .tap(let until) = phase {
+            if now < until { return (true, false) }
+            phase = .idle
+        }
+        switch phase {
+        case .idle:
+            guard menu else { return (false, false) }
+            if view { phase = .passed; return (true, false) }
+            phase = .undecided(since: now)
+            return (false, false)
+        case .undecided(let since):
+            if !menu { phase = .tap(until: now + Self.tapTime); return (true, false) }
+            if view { phase = .passed; return (true, false) }
+            if now - since >= Self.holdTime { phase = .held; return (false, true) }
+            return (false, false)
+        case .held:
+            if !menu { phase = .idle }
+            return (false, false)
+        case .passed:
+            if !menu { phase = .idle }
+            return (menu, false)
+        case .tap:
+            return (true, false)
+        }
     }
 }

@@ -48,7 +48,7 @@ struct StreamView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showStats = AppSettings.shared.showStats
     @State private var isFullScreen = false
-    /// The options panel (sliders button, or both sticks clicked on a controller).
+    /// The options panel (sliders button, or Menu held down on a controller).
     @State private var menuOpen = false
     #if os(macOS)
     @StateObject private var autoHide = ControlsAutoHide()
@@ -359,7 +359,7 @@ struct StreamView: View {
             XboxButton(id: "stream-cancel", title: "Cancel", prominent: false) { session.stop(); dismiss() }
             if PadNavigator.shared.padConnected {
                 HStack(spacing: 6) {
-                    PadGlyph(kind: .sticks)
+                    PadGlyph(kind: .holdMenu)
                     Text("opens the menu during the stream").font(.footnote).foregroundStyle(Xbox.secondaryText)
                 }
             }

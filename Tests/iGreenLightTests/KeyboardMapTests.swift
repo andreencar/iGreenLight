@@ -37,3 +37,42 @@ struct KeyboardMapTests {
         #expect(d[32] == 0)
     }
 }
+
+/// Menu held for the stream menu: what the game is told of the button.
+@Suite struct MenuHoldTests {
+    /// What the game sees of Menu, and whether the stream menu opened, over a list of (time, menu, view).
+    private func play(_ steps: [(Double, Bool, Bool)]) -> (sent: [Bool], opened: Int) {
+        var hold = MenuHold(), sent: [Bool] = [], opened = 0
+        for (t, menu, view) in steps {
+            let r = hold.update(menu: menu, view: view, now: t)
+            sent.append(r.send)
+            if r.opened { opened += 1 }
+        }
+        return (sent, opened)
+    }
+
+    @Test func aPressLetGoInTimeReachesTheGameAsAShortPressAfterwards() {
+        let r = play([(0, true, false), (0.2, true, false), (0.25, false, false), (0.30, false, false), (0.36, false, false)])
+        #expect(r.sent == [false, false, true, true, false])
+        #expect(r.opened == 0)
+    }
+
+    @Test func aHoldOpensTheMenuOnceAndTheGameSeesNothingOfIt() {
+        let r = play([(0, true, false), (0.59, true, false), (0.6, true, false), (1.5, true, false), (1.6, false, false), (1.7, false, false)])
+        #expect(r.sent == [false, false, false, false, false, false])
+        #expect(r.opened == 1)
+    }
+
+    @Test func menuWithViewIsStillTheXboxButton() {
+        // Together, and View a moment after Menu: the game sees Menu at once and no stream menu opens, however long.
+        let together = play([(0, true, true), (1, true, true), (1.1, false, false)])
+        #expect(together.sent == [true, true, false] && together.opened == 0)
+        let after = play([(0, true, false), (0.1, true, true), (1, true, true), (1.1, false, false), (1.3, false, false)])
+        #expect(after.sent == [false, true, true, false, false] && after.opened == 0)
+    }
+
+    @Test func aSecondHoldOpensItAgain() {
+        let r = play([(0, true, false), (0.7, true, false), (0.8, false, false), (1, true, false), (1.7, true, false)])
+        #expect(r.opened == 2)
+    }
+}

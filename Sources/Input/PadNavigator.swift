@@ -11,7 +11,7 @@ import UIKit
 /// iOS and macOS don't move focus with a controller, so the app keeps its own: every control that can be
 /// reached registers its on-screen frame with `.padFocusable`, the D-pad / left stick moves to the nearest one
 /// in that direction, A presses it, B goes back, LB / RB switch tabs. While a stream is up the controller
-/// belongs to the game and the navigator only watches for the menu chord (both sticks clicked).
+/// belongs to the game and the navigator only watches for the menu chord (Menu (≡) held down).
 @MainActor
 final class PadNavigator: ObservableObject {
     static let shared = PadNavigator()
@@ -38,7 +38,7 @@ final class PadNavigator: ObservableObject {
 
     /// LB / RB (-1 / +1). Set by the home screen.
     var onTab: ((Int) -> Void)?
-    /// Both sticks clicked together during a stream.
+    /// Menu (≡) held down during a stream (`MenuHold`).
     var onMenuChord: (() -> Void)?
     /// The game has the controller: only the menu chord is watched.
     var suspended = false { didSet { if suspended != oldValue { held = Self.allHeld } } }
@@ -222,10 +222,14 @@ final class PadNavigator: ObservableObject {
             if g.buttonB.isPressed { down.insert("b") }
             if g.leftShoulder.isPressed { down.insert("lb") }
             if g.rightShoulder.isPressed { down.insert("rb") }
-            if g.leftThumbstickButton?.isPressed == true, g.rightThumbstickButton?.isPressed == true { down.insert("chord") }
+            // Watched here as well as by the input loop, which doesn't run when the game is sent no input.
+            GamepadInput.shared.menuForGame(g)
         }
         let now = ProcessInfo.processInfo.systemUptime
-        let pressed = down.subtracting(held)
+        // A hold of Menu is told once, not for as long as it lasts.
+        let menuHeld = GamepadInput.shared.takeMenuHold()
+        var pressed = down.subtracting(held)
+        if menuHeld { pressed.insert("chord") }
         // Held directions repeat: after 0.4 s, then every 0.11 s.
         var repeated = Set<String>()
         for d in ["up", "down", "left", "right"] {

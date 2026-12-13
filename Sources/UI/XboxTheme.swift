@@ -85,7 +85,7 @@ struct XboxButton: View {
 
 /// Controller button glyphs for the hint bar.
 struct PadGlyph: View {
-    enum Kind { case a, b, x, y, lb, rb, sticks }
+    enum Kind { case a, b, x, y, lb, rb, holdMenu }
     let kind: Kind
 
     var body: some View {
@@ -96,7 +96,7 @@ struct PadGlyph: View {
         case .y: face("Y", Color(red: 0.98, green: 0.82, blue: 0.25))
         case .lb: bumper("LB")
         case .rb: bumper("RB")
-        case .sticks: bumper("L3+R3")
+        case .holdMenu: bumper("Hold ≡")
         }
     }
 
