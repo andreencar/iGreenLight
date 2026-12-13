@@ -4,6 +4,7 @@ import AppKit
 #else
 import UIKit
 import SafariServices
+import GameController
 #endif
 
 /// The few things that differ between the Mac and iPhone builds and aren't view code.
@@ -191,6 +192,37 @@ struct SceneOrientationReader: UIViewRepresentable {
                 let orientation = scene.effectiveGeometry.interfaceOrientation
                 DispatchQueue.main.async { self?.onChange(orientation) }
             }
+        }
+    }
+}
+
+/// Keeps a controller's buttons away from UIKit in the window this view is in.
+///
+/// On an iPad (and with Full Keyboard Access on an iPhone) the system also turns controller buttons into
+/// presses for its own focus: A activates whichever control has it, which during a stream is the first of the
+/// floating buttons, Disconnect. The app reads the controller through GameController and moves its own focus
+/// (`PadNavigator`), so the system's copy of the events is never wanted. The interaction goes on the window
+/// because every responder chain ends there, covers included.
+struct GamepadEventsOwner: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe {
+        let v = Probe()
+        v.isUserInteractionEnabled = false
+        return v
+    }
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        private var interaction: GCEventInteraction?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let interaction { interaction.view?.removeInteraction(interaction) }
+            interaction = nil
+            guard let window else { return }
+            let i = GCEventInteraction()
+            i.handledEventTypes = .gamepad
+            window.addInteraction(i)
+            interaction = i
         }
     }
 }

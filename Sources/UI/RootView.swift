@@ -42,6 +42,7 @@ struct RootView: View {
             library.clear()
         }
         #if os(iOS)
+        .background(GamepadEventsOwner())
         .fullScreenCover(item: $streaming) { target in
             StreamContainer(target: target)
                 .environmentObject(auth)
