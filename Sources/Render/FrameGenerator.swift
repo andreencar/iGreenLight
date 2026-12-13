@@ -233,7 +233,9 @@ final class FrameGenerator: @unchecked Sendable {
         previous = nil
         generating = false
         averageMs = 0; generatedCount = 0
+        #if !targetEnvironment(simulator)
         if #available(macOS 26.0, iOS 26.0, *) { (engineBox as? FrameInterpolationEngine)?.reset() }
+        #endif
     }
 
     /// Passes `output` on now, after every frame still waiting for its time.
@@ -353,6 +355,10 @@ final class FrameGenerator: @unchecked Sendable {
         // A step with no room for a picture in it (a 60 fps frame), or none to fill (a break).
         guard let last, ticks >= FrameCadence.long, ticks <= FrameCadence.moving.upperBound else { pass(real, at: due); return }
         guard engineNote.isEmpty else { skip(engineNote); pass(real, at: due); return }
+        #if targetEnvironment(simulator)
+        // The Simulator has no interpolator.
+        pass(real, at: due)
+        #else
         guard #available(macOS 26.0, iOS 26.0, *), let engine = engineBox as? FrameInterpolationEngine else { pass(real, at: due); return }
         guard CVPixelBufferGetWidth(last) == CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(last) == CVPixelBufferGetHeight(buffer),
               CVPixelBufferGetPixelFormatType(last) == CVPixelBufferGetPixelFormatType(buffer) else { skip("the picture changed size"); pass(real, at: due); return }
@@ -389,6 +395,7 @@ final class FrameGenerator: @unchecked Sendable {
         let delay = max(due, CACurrentMediaTime()) - time
         averageDelay = averageDelay == 0 ? delay : averageDelay * 0.9 + delay * 0.1
         setStatus(String(format: "up to 60 fps, %@, %.1f ms a go, real frames %.0f ms later", plan.summary, averageMs, averageDelay * 1000))
+        #endif
     }
 
     /// 8-bit biplanar: what the comparison and the interpolator read.
