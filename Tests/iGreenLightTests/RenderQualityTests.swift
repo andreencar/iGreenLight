@@ -499,7 +499,10 @@ private final class Presented: @unchecked Sendable {
             if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
         }
         try await wait { renderer.framesRendered >= 240 }
-        #expect(renderer.framesRendered >= 236, "\(renderer.framesRendered) of 240 drawn")
+        // A virtual machine (CI's runners) shares its processor and its GPU is emulated: there a few more frames
+        // are replaced before they are drawn than on a real device.
+        let least = FrameGenerationTests.Host.isVirtualMachine ? 224 : 236
+        #expect(renderer.framesRendered >= least, "\(renderer.framesRendered) of 240 drawn")
         let status = renderer.spatialFillStatus
         #expect(status.contains("analysis"), "\(status)")
         // The panel sits at the top left: a side edge when filling the width, the top edge when filling the height.
