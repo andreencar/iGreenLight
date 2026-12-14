@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var page: SettingsPage = .general
     @ObservedObject private var nav = PadNavigator.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @FocusState private var editingLocale: Bool
     @State private var showLog = false
     @State private var showLicenses = false
     #if os(iOS)
@@ -37,6 +38,16 @@ struct SettingsView: View {
         let pages = SettingsPage.allCases
         let index = pages.firstIndex(of: page) ?? 0
         page = pages[(index + step + pages.count) % pages.count]
+    }
+
+    /// LB / RB: the next category, or false at either end so the bumper moves on to the next screen.
+    private func bumper(_ step: Int) -> Bool {
+        let pages = SettingsPage.allCases
+        let index = (pages.firstIndex(of: page) ?? 0) + step
+        guard pages.indices.contains(index) else { return false }
+        page = pages[index]
+        nav.resetFocus()
+        return true
     }
 
     private var categories: some View {
@@ -80,6 +91,13 @@ struct SettingsView: View {
         }
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity)
+        .onAppear {
+            // Reached with LB from the first screen: open on the last category, so RB leads straight back.
+            if nav.arrivedBy < 0 { page = SettingsPage.allCases.last! }
+            nav.arrivedBy = 0
+            nav.onInnerTab = { bumper($0) }
+        }
+        .onDisappear { nav.onInnerTab = nil }
     }
 
     @ViewBuilder private var general: some View {
@@ -101,7 +119,12 @@ struct SettingsView: View {
             LabeledContent("Game language") {
                 TextField("Game language", text: $settings.locale, prompt: Text("en-US")).labelsHidden()
                     .multilineTextAlignment(.trailing).frame(maxWidth: 110).autocorrectionDisabled()
+                    .focused($editingLocale)
             }
+            // A puts the cursor in the field (and brings up the keyboard on iPhone and iPad); moving on leaves it.
+            .xboxFocus(nav.isFocused("set-locale"), scale: 1)
+            .padFocusable("set-locale") { editingLocale = true }
+            .onChange(of: nav.focus) { _, id in if id != "set-locale" { editingLocale = false } }
         }
         Section("Log") {
             XboxRow(id: "set-log", title: "Show log", action: { showLog = true }) {

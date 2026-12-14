@@ -78,7 +78,7 @@ private struct ConsoleCard: View {
     let onPlay: () -> Void
 
     var body: some View {
-        PadButton(id: "console-\(console.id)", priority: 1, corner: 26, scale: 1.01, action: onPlay) { _ in
+        PadButton(id: "console-\(console.id)", priority: 1, corner: 26, scale: 1.02, action: onPlay) { _ in
             Group {
                 if upright {
                     VStack(spacing: 0) {

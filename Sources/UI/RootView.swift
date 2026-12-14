@@ -125,7 +125,7 @@ struct RootView: View {
             case .cloud: CloudLibraryView()
             case .settings: SettingsView()
             }
-            PadHints(hints: [(.a, "Select"), (.lb, ""), (.rb, "Switch tab")])
+            PadHints(hints: [(.a, "Select")] + (item == .cloud ? [(.x, "Search")] : []) + [(.lb, ""), (.rb, "Switch tab")])
         }
     }
 }

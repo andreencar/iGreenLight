@@ -16,7 +16,7 @@ import UIKit
 final class PadNavigator: ObservableObject {
     static let shared = PadNavigator()
 
-    enum Event { case up, down, left, right, select, back, previousTab, nextTab }
+    enum Event { case up, down, left, right, select, back, previousTab, nextTab, search }
 
     struct Item {
         var frame: CGRect
@@ -38,13 +38,23 @@ final class PadNavigator: ObservableObject {
 
     /// LB / RB (-1 / +1). Set by the home screen.
     var onTab: ((Int) -> Void)?
+    /// LB / RB inside the tabs of the page that is showing (Settings' categories). Returns false at either end:
+    /// the bumper then goes on to the next screen, so the bumpers walk every tab of the app in one line.
+    var onInnerTab: ((Int) -> Bool)?
+    /// The bumper that last changed the home screen (-1 / +1), until the new page has read it: a page with tabs
+    /// of its own opens on its last one when it was reached going backwards.
+    var arrivedBy = 0
+    /// X on the home screens (the game library's search). Apple gives X no meaning of its own outside a game.
+    var onSearch: (() -> Void)?
+    /// Counts changes of the controller in use, so the button hints redraw with that controller's own glyphs.
+    @Published private(set) var glyphEpoch = 0
     /// Menu (≡) held down during a stream (`MenuHold`).
     var onMenuChord: (() -> Void)?
     /// The game has the controller: only the menu chord is watched.
     var suspended = false { didSet { if suspended != oldValue { held = Self.allHeld } } }
 
     private var timer: Timer?
-    private static let allHeld: Set<String> = ["up", "down", "left", "right", "a", "b", "lb", "rb", "chord"]
+    private static let allHeld: Set<String> = ["up", "down", "left", "right", "a", "b", "x", "lb", "rb", "chord"]
     /// Inputs that were down at the last poll. Starts (and restarts after a stream) as "everything", so a button
     /// still held from before doesn't count as a new press.
     private var held = PadNavigator.allHeld
@@ -69,9 +79,9 @@ final class PadNavigator: ObservableObject {
         nc.addObserver(forName: inactiveName, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appActive = false; self?.updatePolling() }
         }
-        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
+        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect, .GCControllerDidBecomeCurrent] {
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updatePolling() }
+                MainActor.assumeIsolated { self?.glyphEpoch += 1; self?.updatePolling() }
             }
         }
         updatePolling()
@@ -166,8 +176,15 @@ final class PadNavigator: ObservableObject {
             back()
         case .previousTab, .nextTab:
             // A modal with tabs owns the bumpers. Never change the home screen behind a dialog.
-            let change = topScope == "root" ? onTab : scopes.last?.onTab
-            change?(event == .previousTab ? -1 : 1)
+            let step = event == .previousTab ? -1 : 1
+            guard topScope == "root" else { scopes.last?.onTab?(step); break }
+            // The page's own tabs first; past their end, the next screen.
+            if onInnerTab?(step) == true { break }
+            arrivedBy = step
+            onTab?(step)
+        case .search:
+            guard topScope == "root", let onSearch else { return false }
+            onSearch()
         case .select:
             // Like the directions: the first press only shows the focus, it doesn't press something unseen.
             guard wasActive, let id = focus, let item = items[id], item.scope == topScope else {
@@ -222,6 +239,7 @@ final class PadNavigator: ObservableObject {
             if g.dpad.right.isPressed || x > 0.6 { down.insert("right") }
             if g.buttonA.isPressed { down.insert("a") }
             if g.buttonB.isPressed { down.insert("b") }
+            if g.buttonX.isPressed { down.insert("x") }
             if g.leftShoulder.isPressed { down.insert("lb") }
             if g.rightShoulder.isPressed { down.insert("rb") }
             // Watched here as well as by the input loop, which doesn't run when the game is sent no input.
@@ -253,6 +271,7 @@ final class PadNavigator: ObservableObject {
         if fire.contains("right") { handle(.right) }
         if pressed.contains("a") { handle(.select) }
         if pressed.contains("b") { handle(.back) }
+        if pressed.contains("x") { handle(.search) }
         if pressed.contains("lb") { handle(.previousTab) }
         if pressed.contains("rb") { handle(.nextTab) }
     }

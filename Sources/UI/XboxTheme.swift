@@ -1,4 +1,5 @@
 import SwiftUI
+import GameController
 
 enum Xbox {
     static let accent = Color(red: 0.063, green: 0.486, blue: 0.063)
@@ -29,11 +30,17 @@ extension View {
         }
     }
 
-    func xboxFocus(_ focused: Bool, corner: CGFloat = Xbox.corner, scale: CGFloat = 1.015) -> some View {
+    /// Where the controller is: a white ring with a dark edge (it has to show on the green and blue console cards,
+    /// on glass and in a light window alike), a green glow and a slight lift, so it never rests on colour alone.
+    func xboxFocus(_ focused: Bool, corner: CGFloat = Xbox.corner, scale: CGFloat = 1.03) -> some View {
         overlay {
-            RoundedRectangle(cornerRadius: corner + 3, style: .continuous)
-                .strokeBorder(Color.accentColor, lineWidth: 3)
-                .padding(-4).opacity(focused ? 1 : 0).allowsHitTesting(false)
+            let shape = RoundedRectangle(cornerRadius: corner + 4, style: .continuous)
+            ZStack {
+                shape.strokeBorder(.black.opacity(0.55), lineWidth: 5).padding(-6)
+                shape.strokeBorder(.white, lineWidth: 3).padding(-5)
+            }
+            .shadow(color: Xbox.brightGreen.opacity(0.8), radius: 8)
+            .opacity(focused ? 1 : 0).allowsHitTesting(false)
         }
         .scaleEffect(focused ? scale : 1)
         .zIndex(focused ? 1 : 0)
@@ -46,7 +53,7 @@ struct PadButton<Label: View>: View {
     let id: String
     var priority = 0
     var corner: CGFloat = Xbox.corner
-    var scale: CGFloat = 1.015
+    var scale: CGFloat = 1.03
     var adjust: ((Int) -> Void)? = nil
     let action: () -> Void
     @ViewBuilder var label: (_ focused: Bool) -> Label
@@ -96,26 +103,56 @@ struct PadGlyph: View {
     enum Kind { case a, b, x, y, lb, rb, holdMenu }
     let kind: Kind
 
+    @ObservedObject private var nav = PadNavigator.shared
+
     var body: some View {
-        switch kind {
-        case .a: face("A", Color(red: 0.42, green: 0.85, blue: 0.35))
-        case .b: face("B", Color(red: 0.95, green: 0.33, blue: 0.30))
-        case .x: face("X", Color(red: 0.30, green: 0.62, blue: 0.98))
-        case .y: face("Y", Color(red: 0.98, green: 0.82, blue: 0.25))
-        case .lb: bumper("LB")
-        case .rb: bumper("RB")
-        case .holdMenu: bumper("Hold ≡")
+        let _ = nav.glyphEpoch
+        // The controller in use names its own buttons (a DualSense's ✕ and L1, not A and LB). An Xbox pad, or no
+        // answer from the system, keeps the lettered glyphs.
+        if let symbol = Self.symbol(for: kind, on: (GCController.current ?? GCController.controllers().first)?.extendedGamepad) {
+            HStack(spacing: 4) {
+                if kind == .holdMenu { Text("Hold").font(.footnote.weight(.semibold)) }
+                Image(systemName: symbol).symbolVariant(.fill).font(.system(size: 20))
+            }
+            .foregroundStyle(.primary)
+        } else {
+            switch kind {
+            case .a: face("A", Color(red: 0.42, green: 0.85, blue: 0.35))
+            case .b: face("B", Color(red: 0.95, green: 0.33, blue: 0.30))
+            case .x: face("X", Color(red: 0.30, green: 0.62, blue: 0.98))
+            case .y: face("Y", Color(red: 0.98, green: 0.82, blue: 0.25))
+            case .lb: bumper("LB")
+            case .rb: bumper("RB")
+            case .holdMenu: bumper("Hold ≡")
+            }
         }
     }
 
+    /// The SF Symbol the system gives for this button on that controller, when it isn't the Xbox one the
+    /// lettered glyphs already draw.
+    static func symbol(for kind: Kind, on pad: GCExtendedGamepad?) -> String? {
+        guard let pad else { return nil }
+        let (element, xbox): (GCControllerElement, String) = switch kind {
+        case .a: (pad.buttonA, "a.circle")
+        case .b: (pad.buttonB, "b.circle")
+        case .x: (pad.buttonX, "x.circle")
+        case .y: (pad.buttonY, "y.circle")
+        case .lb: (pad.leftShoulder, "lb.rectangle.roundedbottom")
+        case .rb: (pad.rightShoulder, "rb.rectangle.roundedbottom")
+        case .holdMenu: (pad.buttonMenu, "line.3.horizontal.circle")
+        }
+        guard let name = element.sfSymbolsName, name != xbox else { return nil }
+        return name
+    }
+
     private func face(_ s: String, _ c: Color) -> some View {
-        Text(s).font(.system(size: 11, weight: .heavy)).foregroundStyle(.black)
-            .frame(width: 20, height: 20).background(c, in: Circle())
+        Text(s).font(.system(size: 12, weight: .heavy)).foregroundStyle(.black)
+            .frame(width: 22, height: 22).background(c, in: Circle())
     }
 
     private func bumper(_ s: String) -> some View {
-        Text(s).font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
-            .padding(.horizontal, 6).frame(height: 18).background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 5))
+        Text(s).font(.system(size: 11, weight: .heavy)).foregroundStyle(.black)
+            .padding(.horizontal, 6).frame(height: 20).background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
@@ -147,15 +184,27 @@ struct PadHints: View {
 private struct SettingLabel: View {
     let title: String
     let detail: String?
+    /// The controller is on this row: the explanation shows under the title, since the ⓘ can't be reached with it.
+    var expanded = false
     @State private var showDetail = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row
+            if expanded, let detail {
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 6) {
             Text(title).fixedSize(horizontal: false, vertical: true)
             if let detail {
                 Button { showDetail.toggle() } label: {
                     Image(systemName: "info.circle").foregroundStyle(.secondary)
-                        .padding(.vertical, 4).contentShape(Rectangle())
+                        .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About \(title)")
@@ -211,7 +260,7 @@ struct XboxToggleRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            SettingLabel(title: title, detail: detail)
+            SettingLabel(title: title, detail: detail, expanded: nav.isFocused(id))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
@@ -250,7 +299,7 @@ struct XboxChoiceRow<T: Hashable>: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityHint(detail ?? "")
         } label: {
-            SettingLabel(title: title, detail: detail)
+            SettingLabel(title: title, detail: detail, expanded: nav.isFocused(id))
         }
         .xboxFocus(nav.isFocused(id), scale: 1)
         .padFocusable(id, adjust: step) { step(1) }

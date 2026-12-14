@@ -6,6 +6,7 @@ struct CloudLibraryView: View {
     @Environment(\.startStream) private var startStream
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var search = ""
+    @FocusState private var searching: Bool
 
     private var filtered: [CloudTitle] {
         search.isEmpty ? library.cloudTitles : library.cloudTitles.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -23,7 +24,7 @@ struct CloudLibraryView: View {
             } else if library.cloudTitles.isEmpty {
                 ContentUnavailableView("No games available", systemImage: "gamecontroller")
             } else {
-                games.searchable(text: $search, prompt: "Search games")
+                games.searchable(text: $search, prompt: "Search games").searchFocused($searching)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -33,6 +34,9 @@ struct CloudLibraryView: View {
             }
         }
         .task { if library.cloudTitles.isEmpty { await library.loadCloud(auth) } }
+        // X on the controller puts the cursor in the search field, which the D-pad can't reach in the toolbar.
+        .onAppear { PadNavigator.shared.onSearch = { searching = true } }
+        .onDisappear { PadNavigator.shared.onSearch = nil }
     }
 
     @ViewBuilder private var games: some View {

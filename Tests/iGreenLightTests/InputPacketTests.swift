@@ -144,4 +144,38 @@ import Testing
         #expect(menuSteps == [1, -1])
         #expect(homeSteps == [1])
     }
+
+    @MainActor @Test func bumpersWalkAPagesOwnTabsBeforeTheNextScreen() {
+        let nav = PadNavigator.shared
+        let home = nav.onTab, inner = nav.onInnerTab
+        defer {
+            nav.onTab = home
+            nav.onInnerTab = inner
+            nav.arrivedBy = 0
+            nav.pointerUsed()
+        }
+        var homeSteps = [Int]()
+        var page = 0
+        nav.onTab = { homeSteps.append($0) }
+        // A page with three tabs of its own.
+        nav.onInnerTab = { step in
+            guard (0...2).contains(page + step) else { return false }
+            page += step
+            return true
+        }
+        nav.handle(.nextTab)
+        nav.handle(.nextTab)
+        #expect(page == 2 && homeSteps.isEmpty)
+        nav.handle(.nextTab)
+        #expect(page == 2 && homeSteps == [1] && nav.arrivedBy == 1)
+        nav.handle(.previousTab)
+        nav.handle(.previousTab)
+        nav.handle(.previousTab)
+        #expect(page == 0 && homeSteps == [1, -1] && nav.arrivedBy == -1)
+        // A menu over the page keeps the bumpers to itself.
+        nav.pushScope("test-menu", onBack: nil)
+        nav.handle(.nextTab)
+        nav.popScope("test-menu")
+        #expect(page == 0 && homeSteps == [1, -1])
+    }
 }
