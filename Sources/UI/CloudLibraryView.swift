@@ -17,7 +17,9 @@ struct CloudLibraryView: View {
     }
 
     var body: some View {
-        Group {
+        // Not a Group: its modifiers go to whichever branch is showing, so every change between loading, error and
+        // content would cancel `.task` and start the load again, without end.
+        ZStack {
             if !auth.hasXCloud {
                 ContentUnavailableView("Cloud Gaming unavailable", systemImage: "cloud.slash",
                                        description: Text("Check your Game Pass subscription and region."))

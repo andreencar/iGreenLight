@@ -156,6 +156,11 @@ final class LibraryModel: ObservableObject {
     /// Bumped by `clear()`: a load that was running for the account that signed out must not publish its results.
     private var generation = 0
 
+    /// The page went away while it was loading. Nothing to tell the user; it loads when the page is back.
+    private static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     /// Signed out: the next account must not see this one's consoles and games.
     func clear() {
         generation += 1
@@ -164,6 +169,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func loadConsoles(_ auth: AuthManager) async {
+        guard !loadingConsoles else { return }
         let gen = generation
         loadingConsoles = true; defer { loadingConsoles = false }
         consolesError = nil
@@ -179,12 +185,13 @@ final class LibraryModel: ObservableObject {
             log("Consoles", "found \(list.count) console(s): \(list.map { "\($0.name) [\($0.powerState)]" })")
         } catch {
             log("Consoles", "load failed: \(error)")
+            if Self.cancelled(error) { return }
             if gen == generation { consolesError = error.localizedDescription }
         }
     }
 
     func loadCloud(_ auth: AuthManager) async {
-        guard auth.hasXCloud else { return }
+        guard auth.hasXCloud, !loadingCloud else { return }
         let gen = generation
         loadingCloud = true; defer { loadingCloud = false }
         cloudError = nil
@@ -202,6 +209,7 @@ final class LibraryModel: ObservableObject {
             log("GamePass", "\(cloudTitles.count) cloud titles, \(recentTitles.count) recent")
         } catch {
             log("GamePass", "load failed: \(error)")
+            if Self.cancelled(error) { return }
             if gen == generation { cloudError = error.localizedDescription }
         }
     }
