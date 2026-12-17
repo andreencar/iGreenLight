@@ -321,6 +321,7 @@ final class StreamSession: ObservableObject {
         rtc.message.onDialog = { [weak self] id, title, text, buttons in
             Task { @MainActor in self?.dialog = Dialog(id: id, title: title, text: text, buttons: buttons) }
         }
+        GamepadInput.shared.startRumble()
         rtc.input.onVibration = { v in GamepadInput.shared.vibrate(v) }
         rtc.input.onServerVideoSize = { [weak self] w, h in
             Task { @MainActor in

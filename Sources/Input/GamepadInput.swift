@@ -11,6 +11,13 @@ final class GamepadInput: @unchecked Sendable {
     private struct Motor: Hashable { let owner: ObjectIdentifier; let locality: GCHapticsLocality }
     private var engines: [Motor: CHHapticEngine] = [:]
     private var players: [Motor: CHHapticPatternPlayer] = [:]
+    private let hapticsQueue = DispatchQueue(label: "app.igreenlight.haptics", qos: .userInitiated)
+    /// The newest rumble report for each pad that hasn't been played yet.
+    private var pendingRumble: [Int: InputChannel.Vibration] = [:]
+    private var rumbleDraining = false
+    private var rumbleRetryAt: [Motor: TimeInterval] = [:]
+    /// A stream is running. A report that arrives while one is being torn down would start a motor nobody stops.
+    private var rumbleAllowed = false
     var deadzone: Float = 0.08
     /// Controllers by slot: the gamepad index the console sees. A controller keeps its slot for as long as it is
     /// connected (another one disconnecting doesn't move it); a new one takes the lowest free slot of the four.
@@ -45,10 +52,13 @@ final class GamepadInput: @unchecked Sendable {
         connected = kept.sorted { $0.slot < $1.slot }
         // A controller that left takes its haptic engine with it; a reconnect gets a fresh one. (The phone's own engine stays.)
         let alive = Set(kept.map { ObjectIdentifier($0.controller) }).union([ObjectIdentifier(self)])
+        let departed = engines.filter { !alive.contains($0.key.owner) }.map(\.value)
+        if !departed.isEmpty { hapticsQueue.async { for engine in departed { engine.stop() } } }
         engines = engines.filter { alive.contains($0.key.owner) }
         let pads = Set(present.compactMap { $0.extendedGamepad.map(ObjectIdentifier.init) })
         holdLock.lock(); holds = holds.filter { pads.contains($0.key) }; holdLock.unlock()
         players = players.filter { alive.contains($0.key.owner) }
+        rumbleRetryAt = rumbleRetryAt.filter { alive.contains($0.key.owner) }
     }
 
     private var slots: [(slot: Int, controller: GCController)] { lock.lock(); defer { lock.unlock() }; return connected }
@@ -138,7 +148,31 @@ final class GamepadInput: @unchecked Sendable {
     /// handle, and the triggers where the pad has trigger motors), a new report replaces the one playing, and a repeat
     /// count plays it again. A pad with one actuator, and the phone, get the stronger of the two handle values.
     func vibrate(_ v: InputChannel.Vibration) {
-        guard AppSettings.shared.vibration else { return }
+        // With the setting off, a report that stops the motors still goes through: one may be playing.
+        let silent = v.leftMotor <= 0 && v.rightMotor <= 0 && v.leftTrigger <= 0 && v.rightTrigger <= 0
+        guard AppSettings.shared.vibration || silent else { return }
+        // Not on the caller's queue: that is the one the controller's input goes out on, and a haptic engine can
+        // take its time (or fail slowly) to start. Only the newest report for a pad is worth playing.
+        lock.lock()
+        guard rumbleAllowed else { lock.unlock(); return }
+        pendingRumble[v.gamepadIndex] = v
+        let start = !rumbleDraining
+        rumbleDraining = true
+        lock.unlock()
+        guard start else { return }
+        hapticsQueue.async { [self] in
+            while true {
+                lock.lock()
+                guard let (index, next) = pendingRumble.first else { rumbleDraining = false; lock.unlock(); return }
+                pendingRumble[index] = nil
+                lock.unlock()
+                play(next)
+            }
+        }
+    }
+
+    /// On `hapticsQueue`. The lock is held only to read and store the engines and players, never across CoreHaptics.
+    private func play(_ v: InputChannel.Vibration) {
         let list = slots
         let owner: ObjectIdentifier
         // A controller's motors take an intensity and nothing else (as SDL and Apple's rumble sample drive them);
@@ -172,19 +206,33 @@ final class GamepadInput: @unchecked Sendable {
             #endif
         }
         let pulses = v.pulses
-        lock.lock(); defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
         for out in outputs {
             let key = Motor(owner: owner, locality: out.locality)
-            try? players[key]?.stop(atTime: CHHapticTimeImmediate)
+            lock.lock()
+            let playing = players[key], retryAt = rumbleRetryAt[key] ?? 0
+            let known0 = engines[key]
             players[key] = nil
-            guard out.intensity > 0, !pulses.isEmpty else { continue }
+            lock.unlock()
+            var known = known0
+            if let playing {
+                do { try playing.stop(atTime: CHHapticTimeImmediate) } catch {
+                    // The pattern can't be told to stop, so the motor would run to the pattern's end: stop its engine.
+                    known?.stop()
+                    known = nil
+                    lock.lock(); engines[key] = nil; lock.unlock()
+                    log("Gamepad", "haptics: stop failed (\(out.locality.rawValue)): \(error.localizedDescription); engine stopped")
+                }
+            }
+            // A motor that just failed is left alone for a while, not asked again on every report.
+            guard out.intensity > 0, !pulses.isEmpty, now >= retryAt else { continue }
             do {
                 let engine: CHHapticEngine
-                if let e = engines[key] { engine = e } else {
+                if let known { engine = known } else {
                     guard let e = makeEngine(out.locality) else { continue }
                     e.isAutoShutdownEnabled = true
                     try e.start()
-                    engines[key] = e
+                    lock.lock(); engines[key] = e; lock.unlock()
                     engine = e
                 }
                 var parameters = [CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, out.intensity))]
@@ -194,18 +242,38 @@ final class GamepadInput: @unchecked Sendable {
                 }
                 let player = try engine.makePlayer(with: CHHapticPattern(events: events, parameters: []))
                 try player.start(atTime: CHHapticTimeImmediate)
-                players[key] = player
+                lock.lock(); players[key] = player; lock.unlock()
             } catch {
-                log("Gamepad", "haptics error (\(out.locality.rawValue)): \(error.localizedDescription)")
+                // The engine may be dead (the controller's accessory was reset): drop it, so the next try starts a
+                // fresh one, and wait before that try.
+                lock.lock(); let dead = engines[key]; engines[key] = nil; rumbleRetryAt[key] = now + 10; lock.unlock()
+                dead?.stop()
+                log("Gamepad", "haptics error (\(out.locality.rawValue)): \(error.localizedDescription); trying again in 10 s")
             }
         }
     }
 
+    /// A stream is starting: its rumble reports are played from here on.
+    func startRumble() { lock.lock(); rumbleAllowed = true; lock.unlock() }
+
     /// Stops every motor: the stream ended, so no report will come to stop them.
     func stopRumble() {
-        lock.lock(); defer { lock.unlock() }
-        for player in players.values { try? player.stop(atTime: CHHapticTimeImmediate) }
-        players.removeAll()
+        lock.lock()
+        rumbleAllowed = false
+        pendingRumble.removeAll()
+        lock.unlock()
+        // On the queue the reports play on, so that one being played right now has stored its engine and player
+        // by the time they are collected. The engines too: a player that can't be stopped would leave its motor
+        // running after the stream.
+        hapticsQueue.async { [self] in
+            lock.lock()
+            let playing = Array(players.values), running = Array(engines.values)
+            players.removeAll()
+            engines.removeAll()
+            lock.unlock()
+            for player in playing { try? player.stop(atTime: CHHapticTimeImmediate) }
+            for engine in running { engine.stop() }
+        }
     }
 }
 
