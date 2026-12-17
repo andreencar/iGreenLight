@@ -5,7 +5,11 @@ struct CloudLibraryView: View {
     @EnvironmentObject var library: LibraryModel
     @Environment(\.startStream) private var startStream
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    /// A phone on its side has no title bar, so the search field scrolls with the games instead.
+    private var short: Bool { heightClass == .compact }
     @State private var search = ""
+    @ObservedObject private var nav = PadNavigator.shared
     @FocusState private var searching: Bool
 
     private var filtered: [CloudTitle] {
@@ -23,14 +27,18 @@ struct CloudLibraryView: View {
                 ContentUnavailableView("Couldn’t load library", systemImage: "exclamationmark.triangle", description: Text(error))
             } else if library.cloudTitles.isEmpty {
                 ContentUnavailableView("No games available", systemImage: "gamecontroller")
+            } else if short {
+                games
             } else {
                 games.searchable(text: $search, prompt: "Search games").searchFocused($searching)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
-            LibraryRefresh(id: "cloud-refresh", loading: library.loadingCloud) {
-                Task { await library.loadCloud(auth) }
+            if !short {
+                LibraryRefresh(id: "cloud-refresh", loading: library.loadingCloud) {
+                    Task { await library.loadCloud(auth) }
+                }
             }
         }
         .task { if library.cloudTitles.isEmpty { await library.loadCloud(auth) } }
@@ -42,11 +50,13 @@ struct CloudLibraryView: View {
     @ViewBuilder private var games: some View {
         let compact = sizeClass == .compact
         let titles = filtered
-        if titles.isEmpty {
+        if titles.isEmpty && !short {
             ContentUnavailableView.search(text: search)
         } else {
             PadScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if short { searchField }
+                    if titles.isEmpty { ContentUnavailableView.search(text: search) }
                     if search.isEmpty && !library.recentTitles.isEmpty {
                         Text("Jump back in").font(.title2.bold())
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -67,6 +77,19 @@ struct CloudLibraryView: View {
                 .padding(compact ? 16 : 26)
             }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search games", text: $search).textFieldStyle(.plain).autocorrectionDisabled()
+                .focused($searching)
+        }
+        .padding(.horizontal, 14).frame(height: 40)
+        .background(Xbox.surfaceRaised, in: Capsule())
+        .frame(maxWidth: 420)
+        .xboxFocus(nav.isFocused("cloud-search"), corner: 20, scale: 1)
+        .padFocusable("cloud-search") { searching = true }
     }
 
     private func tile(_ title: CloudTitle, prefix: String) -> some View {

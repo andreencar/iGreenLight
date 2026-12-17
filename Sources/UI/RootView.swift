@@ -16,6 +16,10 @@ struct RootView: View {
     @EnvironmentObject var library: LibraryModel
     @ObservedObject private var nav = PadNavigator.shared
     @State private var tab: HomeTab = .consoles
+    /// A phone on its side. The tab already names the page, so the title bar goes; what it held (and the button
+    /// hints) moves into the free corners beside the tab bar, and the page gets the height.
+    @Environment(\.verticalSizeClass) private var heightClass
+    private var short: Bool { heightClass == .compact }
     #if os(iOS)
     @State private var streaming: StreamTarget?
     @State private var touchTest = TouchGamepadTestView.requested
@@ -110,13 +114,61 @@ struct RootView: View {
                 NavigationStack {
                     page(item)
                         .navigationTitle(item.rawValue)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(short ? .hidden : .automatic, for: .navigationBar)
                 }
                 .tabItem { Label(item.rawValue, systemImage: item.icon) }
                 .tag(item)
             }
         }
+        .overlay(alignment: .bottom) { if short { corners } }
         #endif
     }
+
+    #if os(iOS)
+    /// Refresh on the left of the tab bar, the bumpers on the right.
+    private var corners: some View {
+        HStack(spacing: 0) {
+            Group {
+                switch tab {
+                case .consoles: refresh(library.loadingConsoles) { await library.loadConsoles(auth) }
+                case .cloud: refresh(library.loadingCloud) { await library.loadCloud(auth) }
+                case .settings: Color.clear.frame(height: 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: 360, height: 1).allowsHitTesting(false)
+            Group {
+                // Before iOS 26 the tab bar fills the whole width: there is no free corner for the hints.
+                if #available(iOS 26, *) {
+                    ViewThatFits(in: .horizontal) {
+                        PadHints(hints: (tab == .cloud ? [(.x, "Search")] : []) + [(.lb, ""), (.rb, "Switch tab")], below: 0)
+                        PadHints(hints: (tab == .cloud ? [(.x, "Search")] : []) + [(.lb, ""), (.rb, "")], below: 0)
+                        PadHints(hints: [(.lb, ""), (.rb, "")], below: 0)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func refresh(_ loading: Bool, _ load: @escaping () async -> Void) -> some View {
+        Button { Task { await load() } } label: {
+            Group {
+                if loading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
+            }
+            .font(.body.weight(.semibold))
+            .frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassPanel(radius: 22)
+        .disabled(loading)
+        .accessibilityLabel("Refresh")
+        .xboxFocus(nav.isFocused("corner-refresh"), corner: 22, scale: 1)
+        .padFocusable("corner-refresh", priority: -1) { if !loading { Task { await load() } } }
+    }
+    #endif
 
     @ViewBuilder private func page(_ item: HomeTab) -> some View {
         VStack(spacing: 0) {
@@ -125,7 +177,7 @@ struct RootView: View {
             case .cloud: CloudLibraryView()
             case .settings: SettingsView()
             }
-            PadHints(hints: [(.a, "Select")] + (item == .cloud ? [(.x, "Search")] : []) + [(.lb, ""), (.rb, "Switch tab")])
+            if !short { PadHints(hints: [(.a, "Select")] + (item == .cloud ? [(.x, "Search")] : []) + [(.lb, ""), (.rb, "Switch tab")]) }
         }
     }
 }

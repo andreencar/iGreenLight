@@ -159,6 +159,7 @@ struct PadGlyph: View {
 /// "Ⓐ Select  Ⓑ Back …" along the bottom, shown while a controller is connected.
 struct PadHints: View {
     let hints: [(PadGlyph.Kind, String)]
+    var below: CGFloat = 10
     @ObservedObject private var nav = PadNavigator.shared
 
     var body: some View {
@@ -173,7 +174,7 @@ struct PadHints: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             .glassPanel(radius: 22)
-            .padding(.bottom, 10)
+            .padding(.bottom, below)
             .allowsHitTesting(false)
         }
     }

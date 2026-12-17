@@ -4,6 +4,7 @@ struct ConsoleListView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var library: LibraryModel
     @Environment(\.startStream) private var startStream
+    @Environment(\.verticalSizeClass) private var heightClass
 
     var body: some View {
         Group {
@@ -22,8 +23,10 @@ struct ConsoleListView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
-            LibraryRefresh(id: "consoles-refresh", loading: library.loadingConsoles) {
-                Task { await library.loadConsoles(auth) }
+            if heightClass != .compact {
+                LibraryRefresh(id: "consoles-refresh", loading: library.loadingConsoles) {
+                    Task { await library.loadConsoles(auth) }
+                }
             }
         }
         .task { if library.consoles.isEmpty { await library.loadConsoles(auth) } }
@@ -44,7 +47,7 @@ private struct ConsolePicker: View {
             let single = consoles.count == 1
             let gap: CGFloat = 14
             let columnWidth = (width - gap * (count - 1)) / count
-            let upright = count <= 3 && columnWidth >= 192 && height >= 310
+            let upright = count <= 3 && columnWidth >= 192 && height >= 270
                 && (single || !typeSize.isAccessibilitySize)
             let layout = upright ? AnyLayout(HStackLayout(spacing: gap)) : AnyLayout(VStackLayout(spacing: gap))
             let rowHeight = (height - gap * (count - 1)) / count

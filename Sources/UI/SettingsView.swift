@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var page: SettingsPage = .general
     @ObservedObject private var nav = PadNavigator.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @FocusState private var editingLocale: Bool
     @State private var showLog = false
     @State private var showLicenses = false
@@ -69,7 +70,7 @@ struct SettingsView: View {
             .frame(maxWidth: 610)
             .xboxFocus(nav.isFocused("settings-category"), scale: 1)
             .padFocusable("settings-category", priority: 1, adjust: changePage) { changePage(1) }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 20).padding(.top, heightClass == .compact ? 8 : 12).padding(.bottom, heightClass == .compact ? 2 : 12)
 
             ScrollViewReader { proxy in
                 Form {
