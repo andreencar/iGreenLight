@@ -25,6 +25,9 @@ final class PadNavigator: ObservableObject {
         var action: () -> Void
         /// Left / right on this item changes its value instead of moving away (-1 / +1).
         var adjust: ((Int) -> Void)?
+        /// The view that registered it. Two views can share an id for a moment, when one branch of a layout
+        /// replaces another: the one leaving must not take the newcomer's registration with it.
+        var owner: ObjectIdentifier?
     }
 
     @Published private(set) var focus: String?
@@ -113,7 +116,8 @@ final class PadNavigator: ObservableObject {
         if focus == nil, padActive, item.scope == topScope { scheduleRefocus() }
     }
 
-    func unregister(_ id: String) {
+    func unregister(_ id: String, owner: ObjectIdentifier? = nil) {
+        if let owner, let current = items[id]?.owner, current != owner { return }
         items[id] = nil
         if focus == id { focus = nil; if padActive { scheduleRefocus() } }
     }
@@ -316,14 +320,14 @@ private struct PadFocusable: ViewModifier {
                     .onAppear { register(frame) }
                     .onChange(of: frame) { _, new in register(new) }
             })
-            .onDisappear { PadNavigator.shared.unregister(id) }
+            .onDisappear { PadNavigator.shared.unregister(id, owner: ObjectIdentifier(box)) }
             .id(id)
     }
 
     private func register(_ frame: CGRect) {
         let box = box
         PadNavigator.shared.register(id, .init(frame: frame, scope: scope, priority: priority, action: { box.action() },
-                                               adjust: adjust == nil ? nil : { box.adjust?($0) }))
+                                               adjust: adjust == nil ? nil : { box.adjust?($0) }, owner: ObjectIdentifier(box)))
     }
 }
 

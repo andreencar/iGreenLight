@@ -155,6 +155,10 @@ final class LibraryModel: ObservableObject {
     @Published var loadingCloud = false
     /// Bumped by `clear()`: a load that was running for the account that signed out must not publish its results.
     private var generation = 0
+    /// The loads in flight. They belong to the model, not to the page that asked: a page that goes away mid-load
+    /// doesn't cancel one, and a second request waits for the one already running.
+    private var consolesLoad: Task<Void, Never>?
+    private var cloudLoad: Task<Void, Never>?
 
     /// The page went away while it was loading. Nothing to tell the user; it loads when the page is back.
     private static func cancelled(_ error: Error) -> Bool {
@@ -164,14 +168,24 @@ final class LibraryModel: ObservableObject {
     /// Signed out: the next account must not see this one's consoles and games.
     func clear() {
         generation += 1
+        consolesLoad = nil; cloudLoad = nil
+        loadingConsoles = false; loadingCloud = false
         consoles = []; consolesError = nil
         cloudTitles = []; recentTitles = []; cloudError = nil
     }
 
     func loadConsoles(_ auth: AuthManager) async {
-        guard !loadingConsoles else { return }
+        if let running = consolesLoad { await running.value; return }
         let gen = generation
-        loadingConsoles = true; defer { loadingConsoles = false }
+        let task = Task { await fetchConsoles(auth) }
+        consolesLoad = task
+        await task.value
+        if gen == generation { consolesLoad = nil }
+    }
+
+    private func fetchConsoles(_ auth: AuthManager) async {
+        let gen = generation
+        loadingConsoles = true; defer { if gen == generation { loadingConsoles = false } }
         consolesError = nil
         do {
             let t = try await auth.streamToken(cloud: false)
@@ -191,9 +205,18 @@ final class LibraryModel: ObservableObject {
     }
 
     func loadCloud(_ auth: AuthManager) async {
-        guard auth.hasXCloud, !loadingCloud else { return }
+        guard auth.hasXCloud else { return }
+        if let running = cloudLoad { await running.value; return }
         let gen = generation
-        loadingCloud = true; defer { loadingCloud = false }
+        let task = Task { await fetchCloud(auth) }
+        cloudLoad = task
+        await task.value
+        if gen == generation { cloudLoad = nil }
+    }
+
+    private func fetchCloud(_ auth: AuthManager) async {
+        let gen = generation
+        loadingCloud = true; defer { if gen == generation { loadingCloud = false } }
         cloudError = nil
         do {
             let t = try await auth.streamToken(cloud: true)

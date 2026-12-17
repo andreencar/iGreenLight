@@ -94,7 +94,9 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             // Reached with LB from the first screen: open on the last category, so RB leads straight back.
+            // Reached with RB: on the first, so the bumpers walk every category (iOS keeps the page it was left on).
             if nav.arrivedBy < 0 { page = SettingsPage.allCases.last! }
+            if nav.arrivedBy > 0 { page = SettingsPage.allCases.first! }
             nav.arrivedBy = 0
             nav.onInnerTab = { bumper($0) }
         }

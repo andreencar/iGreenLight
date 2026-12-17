@@ -55,7 +55,8 @@ struct RootView: View {
 
     private var home: some View {
         navigation
-            .onChange(of: tab) { nav.resetFocus() }
+            // Only Settings reads how it was reached; a bumper press that led elsewhere must not be remembered.
+            .onChange(of: tab) { if tab != .settings { nav.arrivedBy = 0 }; nav.resetFocus() }
         #if os(iOS)
         .environment(\.startStream, StartStreamAction { streaming = $0 })
         #else
@@ -66,7 +67,7 @@ struct RootView: View {
         })
         #endif
         .onAppear { nav.onTab = { step in select(step) } }
-        .onReceive(NotificationCenter.default.publisher(for: .showSettingsTab)) { _ in tab = .settings; nav.resetFocus() }
+        .onReceive(NotificationCenter.default.publisher(for: .showSettingsTab)) { _ in nav.arrivedBy = 0; tab = .settings; nav.resetFocus() }
     }
 
     private func select(_ step: Int) {
