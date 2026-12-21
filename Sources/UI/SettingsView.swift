@@ -52,7 +52,7 @@ struct SettingsView: View {
     }
 
     private var categories: some View {
-        Picker("Settings category", selection: $page) {
+        Picker("Settings category", selection: $page.byHand("Settings category")) {
             ForEach(SettingsPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .labelsHidden()

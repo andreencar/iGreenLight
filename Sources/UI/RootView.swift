@@ -155,7 +155,7 @@ struct RootView: View {
     }
 
     private func refresh(_ loading: Bool, _ load: @escaping () async -> Void) -> some View {
-        Button { Task { await load() } } label: {
+        Button { byHand("Refresh") { Task { await load() } } } label: {
             Group {
                 if loading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
             }
@@ -191,7 +191,7 @@ struct LibraryRefresh: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button(action: action) {
+            Button { byHand("Refresh", action) } label: {
                 if loading { ProgressView().controlSize(.small) }
                 else { Label("Refresh", systemImage: "arrow.clockwise") }
             }

@@ -50,6 +50,17 @@ final class GamepadInput: @unchecked Sendable {
             kept.append((slot, c))
         }
         connected = kept.sorted { $0.slot < $1.slot }
+        #if os(iOS)
+        // For `SystemEcho`: when A or B went down or came up. (Handlers run on the main queue; nothing else sets these.)
+        for g in present.compactMap(\.extendedGamepad) {
+            let changed: GCControllerButtonValueChangedHandler = { _, _, _ in
+                let held = GCController.controllers().contains { ($0.extendedGamepad?.buttonA.isPressed ?? false) || ($0.extendedGamepad?.buttonB.isPressed ?? false) }
+                SystemEcho.shared.notePad(held: held)
+            }
+            g.buttonA.pressedChangedHandler = changed
+            g.buttonB.pressedChangedHandler = changed
+        }
+        #endif
         // A controller that left takes its haptic engine with it; a reconnect gets a fresh one. (The phone's own engine stays.)
         let alive = Set(kept.map { ObjectIdentifier($0.controller) }).union([ObjectIdentifier(self)])
         let departed = engines.filter { !alive.contains($0.key.owner) }.map(\.value)
@@ -276,6 +287,66 @@ final class GamepadInput: @unchecked Sendable {
         }
     }
 }
+
+/// Tells the system's own press of a button from one made by hand.
+///
+/// On an iPad the system also acts on a controller's A itself: as A comes up it presses an on-screen button of its
+/// choosing, on top of what the app does with A (during a stream that button was Disconnect). The press arrives as
+/// the button's action, a few hundredths of a second later; it is not a `UIPress` the app could refuse, and neither
+/// making the button unfocusable nor claiming gamepad events with `GCEventInteraction` stops it. So the actions of
+/// on-screen controls ask here first: an action that comes while A or B is held or just after one moved, with no
+/// finger or pointer down shortly before, is the system's and is dropped. The app's own controller navigation
+/// (`PadNavigator`) doesn't go through the controls' actions and is not affected.
+final class SystemEcho: @unchecked Sendable {
+    static let shared = SystemEcho()
+
+    /// The decision, apart from the clock and the devices.
+    struct State: Equatable {
+        /// A or B is down.
+        var padHeld = false
+        /// When A or B last went down or came up.
+        var lastPad: TimeInterval?
+        var lastTouch: TimeInterval?
+        /// How long after a controller button moved an action counts as the system's.
+        static let padWindow: TimeInterval = 1
+        /// How long after a finger came down an action counts as made by hand (a tap acts when the finger lifts).
+        static let touchWindow: TimeInterval = 1
+
+        func isEcho(now: TimeInterval) -> Bool {
+            if let lastTouch, now >= lastTouch, now - lastTouch < Self.touchWindow { return false }
+            if padHeld { return true }
+            guard let lastPad, now >= lastPad else { return false }
+            return now - lastPad < Self.padWindow
+        }
+    }
+
+    private let lock = NSLock()
+    private var state = State()
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    func notePad(held: Bool) { lock.lock(); state.padHeld = held; state.lastPad = now; lock.unlock() }
+    func noteTouch() { lock.lock(); state.lastTouch = now; lock.unlock() }
+
+    func run(_ control: String, _ action: () -> Void) {
+        if isEcho {
+            log("Input", "ignored the system's press of \(control) for a controller button")
+            return
+        }
+        action()
+    }
+
+    var isEcho: Bool {
+        #if os(iOS)
+        lock.lock(); defer { lock.unlock() }
+        return state.isEcho(now: now)
+        #else
+        return false
+        #endif
+    }
+}
+
+/// Runs the action of an on-screen control, unless it is the system pressing it for a controller button (`SystemEcho`).
+func byHand(_ control: String, _ action: () -> Void) { SystemEcho.shared.run(control, action) }
 
 /// Tells a press of Menu (≡) from a hold, for one controller: holding it opens the stream menu. The game is
 /// told nothing while that is undecided: a press let go in time reaches

@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 #else
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import SafariServices
 import GameController
 #endif
@@ -203,6 +204,9 @@ struct SceneOrientationReader: UIViewRepresentable {
 /// floating buttons, Disconnect. The app reads the controller through GameController and moves its own focus
 /// (`PadNavigator`), so the system's copy of the events is never wanted. The interaction goes on the window
 /// because every responder chain ends there, covers included.
+///
+/// The interaction alone doesn't stop it on iPadOS 27 (issue 22): the press that still gets through is dropped
+/// by `SystemEcho`, which this view tells about touches.
 struct GamepadEventsOwner: UIViewRepresentable {
     func makeUIView(context: Context) -> Probe {
         let v = Probe()
@@ -213,16 +217,33 @@ struct GamepadEventsOwner: UIViewRepresentable {
 
     final class Probe: UIView {
         private var interaction: GCEventInteraction?
+        private var touches: TouchNote?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if let interaction { interaction.view?.removeInteraction(interaction) }
+            if let touches { touches.view?.removeGestureRecognizer(touches) }
             interaction = nil
+            touches = nil
             guard let window else { return }
             let i = GCEventInteraction()
             i.handledEventTypes = .gamepad
             window.addInteraction(i)
             interaction = i
+            let t = TouchNote()
+            t.cancelsTouchesInView = false
+            t.delaysTouchesBegan = false
+            t.delaysTouchesEnded = false
+            window.addGestureRecognizer(t)
+            touches = t
+        }
+    }
+
+    /// Notes that a finger or the pointer came down, for `SystemEcho`. It fails at once, so it takes nothing.
+    final class TouchNote: UIGestureRecognizer {
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            SystemEcho.shared.noteTouch()
+            state = .failed
         }
     }
 }

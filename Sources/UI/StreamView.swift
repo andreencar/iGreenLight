@@ -497,7 +497,7 @@ struct StreamControls: View {
     @Environment(\.dismiss) private var dismiss
 
     private var disconnect: some View {
-        Button("Disconnect", systemImage: "xmark.circle") { session.stop(); dismiss() }
+        Button("Disconnect", systemImage: "xmark.circle") { byHand("Disconnect") { session.stop(); dismiss() } }
     }
 
     var body: some View {
@@ -507,14 +507,14 @@ struct StreamControls: View {
             .help("Toggle full screen (⌃⌘F)")
         #else
         if !passive {
-            Button("On-screen controls", systemImage: touchControls ? "gamecontroller.fill" : "gamecontroller") { touchControls.toggle() }
+            Button("On-screen controls", systemImage: touchControls ? "gamecontroller.fill" : "gamecontroller") { byHand("On-screen controls") { touchControls.toggle() } }
         }
         #endif
         if !passive {
-            Button("Guide", systemImage: "xbox.logo") { session.sendGuideButton() }.help("Press the Xbox button")
+            Button("Guide", systemImage: "xbox.logo") { byHand("Guide") { session.sendGuideButton() } }.help("Press the Xbox button")
         }
-        Button("Stats", systemImage: "chart.bar") { showStats.toggle() }.help("Toggle stats overlay")
-        Button("Options", systemImage: "slider.horizontal.3") { menuOpen.toggle() }.help("Stream options")
+        Button("Stats", systemImage: "chart.bar") { byHand("Stats") { showStats.toggle() } }.help("Toggle stats overlay")
+        Button("Options", systemImage: "slider.horizontal.3") { byHand("Options") { menuOpen.toggle() } }.help("Stream options")
         if !closeFirst { disconnect }
     }
 }
@@ -632,8 +632,7 @@ struct StreamMenu: View {
             }
             Spacer(minLength: 0)
             Button {
-                nav.pointerUsed()
-                isOpen = false
+                byHand("Resume") { nav.pointerUsed(); isOpen = false }
             } label: {
                 Label(demo ? "Done" : "Resume", systemImage: demo ? "checkmark" : "play.fill")
                     .labelStyle(.titleAndIcon)
@@ -653,7 +652,7 @@ struct StreamMenu: View {
     }
 
     private func categories(narrow: Bool) -> some View {
-        let picker = Picker("Stream settings", selection: $page) {
+        let picker = Picker("Stream settings", selection: $page.byHand("Stream settings")) {
             ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.labelsHidden()
         return Group {

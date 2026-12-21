@@ -179,3 +179,39 @@ import Testing
         #expect(page == 0 && homeSteps == [1, -1])
     }
 }
+
+@Suite struct SystemEchoTests {
+    private func state(padHeld: Bool = false, pad: TimeInterval? = nil, touch: TimeInterval? = nil) -> SystemEcho.State {
+        var s = SystemEcho.State(); s.padHeld = padHeld; s.lastPad = pad; s.lastTouch = touch; return s
+    }
+
+    @Test func anActionRightAfterAComesUpIsTheSystems() {
+        #expect(state(pad: 100).isEcho(now: 100.025))
+        #expect(state(pad: 100).isEcho(now: 100.9))
+    }
+
+    @Test func anActionWhileAIsHeldIsTheSystemsHoweverLongItIsHeld() {
+        #expect(state(padHeld: true, pad: 100).isEcho(now: 105))
+    }
+
+    @Test func aTapIsNeverDropped() {
+        // No controller at all, a controller idle for a while, and a tap while the game is being played.
+        #expect(!state(touch: 100).isEcho(now: 100.1))
+        #expect(!state(pad: 90, touch: 100).isEcho(now: 100.1))
+        #expect(!state(pad: 100.05, touch: 100).isEcho(now: 100.1))
+        #expect(!state(padHeld: true, pad: 99, touch: 100).isEcho(now: 100.1))
+    }
+
+    @Test func anOldTouchDoesNotExcuseTheSystemsPress() {
+        #expect(state(pad: 100, touch: 95).isEcho(now: 100.025))
+    }
+
+    @Test func anActionLongAfterTheControllerIsNotDropped() {
+        #expect(!state(pad: 100).isEcho(now: 101.5))
+        #expect(!state().isEcho(now: 100))
+    }
+
+    @Test func aClockThatWentBackDropsNothing() {
+        #expect(!state(pad: 100).isEcho(now: 99))
+    }
+}

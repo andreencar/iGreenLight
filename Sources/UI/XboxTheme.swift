@@ -49,6 +49,14 @@ extension View {
 }
 
 /// A button the controller can reach. The label is told whether it has the focus.
+extension Binding {
+    /// The same binding for an on-screen control, which takes no change from the system pressing the control for
+    /// a controller button (`SystemEcho`).
+    func byHand(_ control: String) -> Binding<Value> {
+        Binding(get: { wrappedValue }, set: { new in SystemEcho.shared.run(control) { wrappedValue = new } })
+    }
+}
+
 struct PadButton<Label: View>: View {
     let id: String
     var priority = 0
@@ -62,8 +70,7 @@ struct PadButton<Label: View>: View {
     var body: some View {
         let focused = nav.isFocused(id)
         Button {
-            nav.pointerUsed()
-            action()
+            byHand(id) { nav.pointerUsed(); action() }
         } label: {
             label(focused).contentShape(Rectangle())
         }
@@ -83,8 +90,7 @@ struct XboxButton: View {
 
     var body: some View {
         Button {
-            nav.pointerUsed()
-            action()
+            byHand(id) { nav.pointerUsed(); action() }
         } label: {
             if let systemImage { Label(title, systemImage: systemImage) }
             else { Text(title) }
@@ -203,7 +209,7 @@ private struct SettingLabel: View {
         HStack(spacing: 6) {
             Text(title).fixedSize(horizontal: false, vertical: true)
             if let detail {
-                Button { showDetail.toggle() } label: {
+                Button { byHand("About \(title)") { showDetail.toggle() } } label: {
                     Image(systemName: "info.circle").foregroundStyle(.secondary)
                         .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
                 }
@@ -260,7 +266,7 @@ struct XboxToggleRow: View {
     @ObservedObject private var nav = PadNavigator.shared
 
     var body: some View {
-        Toggle(isOn: $isOn) {
+        Toggle(isOn: $isOn.byHand(id)) {
             SettingLabel(title: title, detail: detail, expanded: nav.isFocused(id))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -291,7 +297,7 @@ struct XboxChoiceRow<T: Hashable>: View {
 
     var body: some View {
         LabeledContent {
-            Picker(title, selection: $selection) {
+            Picker(title, selection: $selection.byHand(id)) {
                 ForEach(options, id: \.self) { option in Text(label(option)).tag(option) }
             }
             .labelsHidden()
