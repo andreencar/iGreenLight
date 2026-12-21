@@ -103,6 +103,11 @@ struct StreamView: View {
     @State private var wide = true
     /// The top of the device (Dynamic Island) is on the right.
     @State private var cameraOnRight = false
+    /// The buttons over the picture are up: they fade out after a while ("Hide the controls over the stream")
+    /// and a tap on the picture brings them back.
+    @State private var controlsRevealed = true
+    /// Counts the taps that bring the buttons back: each one starts the wait again.
+    @State private var reveals = 0
     #endif
 
     // The body is split into `layers` and three groups of modifiers: as one expression it is more than the Swift
@@ -127,6 +132,9 @@ struct StreamView: View {
             }
             .ignoresSafeArea()
             #if os(iOS)
+            // Under the on-screen gamepad, which takes only the touches on its sticks and buttons: a tap anywhere
+            // else on the picture lands here.
+            Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture { pictureTapped() }
             if touchControls, !passive, session.phase == .streaming { TouchGamepadOverlay() }
             #endif
             statusOverlay
@@ -232,6 +240,25 @@ struct StreamView: View {
                 controllerConnected = GamepadInput.anyConnected
                 touchControls = settings.touchControls && !controllerConnected
             }
+            .task(id: ControlsWait(reveals: reveals, idle: session.phase == .streaming && !menuOpen, touch: touchControls,
+                                   stats: showStats, controller: controllerConnected, seconds: settings.controlsHideAfter)) {
+                controlsRevealed = true
+                guard session.phase == .streaming, !menuOpen, settings.controlsHideAfter > 0 else { return }
+                try? await Task.sleep(for: .seconds(settings.controlsHideAfter))
+                if !Task.isCancelled { controlsRevealed = false }
+            }
+    }
+
+    /// What the wait before the buttons fade depends on. Any change brings them back and starts it again: a tap,
+    /// the stream starting, the options closing, a button of the bar used, a controller coming or going.
+    private struct ControlsWait: Equatable {
+        var reveals: Int, idle: Bool, touch: Bool, stats: Bool, controller: Bool, seconds: Int
+    }
+
+    /// A tap on the picture brings the buttons back, or sends them away when they are up.
+    private func pictureTapped() {
+        guard session.phase == .streaming, !menuOpen else { return }
+        if controlsRevealed, settings.controlsHideAfter > 0 { controlsRevealed = false } else { reveals += 1 }
     }
 
     private func screenBehaviour(_ view: some View) -> some View {
@@ -307,6 +334,9 @@ struct StreamView: View {
                 .padding(.vertical, 16)
                 .streamControlsGlass()
                 .environment(\.colorScheme, .dark)
+                .opacity(controlsShown ? 1 : 0)
+                .allowsHitTesting(controlsShown)
+                .animation(.easeInOut(duration: 0.35), value: controlsShown)
                 .position(x: sideColumnCentre(in: g.size, trailingInset: g.safeAreaInsets.trailing, width: width), y: g.size.height / 2)
         }
         .ignoresSafeArea()
@@ -369,6 +399,9 @@ struct StreamView: View {
             .padding(.vertical, 9)
             .streamControlsGlass()
             .environment(\.colorScheme, .dark)
+            .opacity(controlsShown ? 1 : 0)
+            .allowsHitTesting(controlsShown)
+            .animation(.easeInOut(duration: 0.35), value: controlsShown)
             .padding(.top, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             #endif
@@ -379,6 +412,8 @@ struct StreamView: View {
     private var controlsShown: Bool { autoHide.visible || menuOpen || session.phase != .streaming }
     private let overlayTop: CGFloat = 44, overlayFont: CGFloat = 11
     #else
+    /// The buttons are there until the stream runs, while the options are open, and for a while after a tap.
+    private var controlsShown: Bool { controlsRevealed || menuOpen || session.phase != .streaming }
     private let overlayTop: CGFloat = 40, overlayFont: CGFloat = 9
     #endif
 

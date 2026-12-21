@@ -191,6 +191,10 @@ struct SettingsView: View {
             XboxChoiceRow(id: "set-controlshide", title: "Hide the controls over the stream",
                           detail: "The bar of buttons over the picture (and the window's close, minimise and zoom buttons) fades out when the mouse hasn't moved for this long, and comes back when it moves. It stays while the pointer is on it and while the options are open.",
                           options: [0, 2, 3, 5, 10], label: { $0 == 0 ? "Never" : "After \($0) seconds" }, selection: $settings.controlsHideAfter)
+            #else
+            XboxChoiceRow(id: "set-controlshide", title: "Hide the controls over the stream",
+                          detail: "The buttons over the picture fade out after this long. A tap on the picture brings them back, and another sends them away. They stay while the options are open, which a controller opens with Menu held down.",
+                          options: [0, 2, 3, 5, 10], label: { $0 == 0 ? "Never" : "After \($0) seconds" }, selection: $settings.controlsHideAfter)
             #endif
             XboxToggleRow(id: "set-stats", title: "Show the stats overlay when a stream starts", isOn: $settings.showStats)
             XboxToggleRow(id: "set-framecounter", title: "Show the frame rate counter",

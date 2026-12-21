@@ -139,9 +139,10 @@ final class AppSettings: ObservableObject {
     @AppStorage("quality") var quality: StreamQuality = .p1440
     /// Keep AWDL off while a stream runs (`AWDLHold`). Does nothing until the helper is installed.
     @AppStorage("awdlOffWhileStreaming") var awdlOffWhileStreaming = true
-    /// Seconds without the mouse moving after which the controls over the stream fade out; 0 keeps them.
-    @AppStorage("controlsHideAfter") var controlsHideAfter = 3
     #endif
+    /// Seconds after which the controls over the stream fade out (without the mouse moving on the Mac, after
+    /// they came up on iPhone and iPad); 0 keeps them.
+    @AppStorage("controlsHideAfter") var controlsHideAfter = 3
     @AppStorage("request1610") var request1610 = false
     @AppStorage("scaling") var scaling: ScalingMode = .fit
     @AppStorage("upscaler") var upscaler: Upscaler = .metalFX
