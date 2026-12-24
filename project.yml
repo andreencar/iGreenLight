@@ -66,8 +66,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.7.1"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "0.7.2"
+        CFBundleVersion: "18"
         SUEnableInstallerLauncherService: true
         SUFeedURL: "https://github.com/andreencar/iGreenLight/releases/download/mac-updates/appcast.xml"
         SUPublicEDKey: "$(SPARKLE_PUBLIC_KEY)"
@@ -150,8 +150,8 @@ targets:
       path: Platforms/iOS/Info.plist
       properties:
         CFBundleDisplayName: iGreenLight
-        CFBundleShortVersionString: "0.7.1"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "0.7.2"
+        CFBundleVersion: "18"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.

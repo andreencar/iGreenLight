@@ -106,6 +106,13 @@ within reach. On iPhone and iPad, use the tabs. The screenshots below show the M
 
 </div>
 
+## New in 0.7.2
+
+- **The Mac app can update itself**, built by [IndieFear](https://github.com/IndieFear). Choose "Check for Updates…"
+  in the iGreenLight menu, or turn on daily checks in Settings → About. It asks before it installs anything, and
+  leaves you alone during a stream. Install this version by hand one last time; later ones arrive in the app.
+- Nothing changes on iPhone and iPad: new versions are still installed with your sideloading tool.
+
 ## New in 0.7.1
 
 Mostly Remote Play and the Mac, much of it from [IndieFear](https://github.com/IndieFear).
