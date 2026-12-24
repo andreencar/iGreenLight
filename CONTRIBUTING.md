@@ -60,6 +60,7 @@ subscription restrictions.
 
 Pushing a tag like `v0.2.0` runs the release workflow, which builds the unsigned iOS `.ipa` and publishes it. The
 tag must match `CFBundleShortVersionString` in `project.yml`.
+Say what changed in [CHANGELOG.md](CHANGELOG.md), in the same commit as the new version number.
 
 ### Mac updates
 
