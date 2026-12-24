@@ -61,5 +61,33 @@ subscription restrictions.
 Pushing a tag like `v0.2.0` runs the release workflow, which builds the unsigned iOS `.ipa` and publishes it. The
 tag must match `CFBundleShortVersionString` in `project.yml`.
 
+### Mac updates
+
+Without a public key, Check for Updates compares the installed version with the latest stable GitHub
+release and offers a link for manual installation. A local build with modifications can be replaced
+by the official release if you choose to install it.
+
+To enable Sparkle, the official release maintainer needs to do the following.
+
+1. Resolve packages with `xcodebuild -resolvePackageDependencies -project iGreenLight.xcodeproj -scheme iGreenLight -derivedDataPath build`.
+2. Run `build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys --account iGreenLight`
+   on the release Mac. Keep the private key in Keychain and back it up securely. Add only the printed
+   public key as `SPARKLE_PUBLIC_KEY = …` in `Config/Local.xcconfig` on the release machine.
+   Use the same key for all subsequent builds.
+3. Create a public, mutable pre-release tagged `mac-updates` on `andreencar/iGreenLight` for the feed.
+   Keep it separate from the latest stable release. Do not mark it as latest.
+4. Increase the Mac `CFBundleVersion` for every update in `project.yml`, update the display version,
+   regenerate with `xcodegen generate`, commit and tag as usual.
+5. Optionally put release notes in `build/dmg/iGreenLight-<version>.html`. Run
+   `scripts/make-mac-release.sh` to check the notarized DMG and generated `build/dmg/appcast.xml`.
+   After the tagged release exists, run `scripts/make-mac-release.sh --upload` to publish the
+   DMG and checksums, then replace the feed on `mac-updates`. With a key configured this targets
+   the official repository. Verify the feed URL in the built Info.plist and test upgrading from the
+   previous signed build. The first Sparkle-enabled version must be installed manually.
+
+The script signs the programs inside `Sparkle.framework` itself, because a plain `xcodebuild build` leaves them with
+Sparkle's ad-hoc signature, which notarization rejects. When updating Sparkle, check that list in the script still
+matches the framework. macOS asks once whether `generate_appcast` may use the key in the Keychain.
+
 By contributing you agree that your contribution is licensed under the project's [MIT licence](LICENSE), and that
 you follow the [code of conduct](CODE_OF_CONDUCT.md).

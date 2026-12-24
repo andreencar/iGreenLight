@@ -6,6 +6,9 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
 packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
   WebRTC:
     url: https://github.com/stasel/WebRTC
     exactVersion: 157.0.0
@@ -50,6 +53,7 @@ targets:
         type: folder
         optional: true
     dependencies:
+      - package: Sparkle
       - package: WebRTC
       # Root helper that keeps AWDL off during a stream; installed by the user from Settings → Network.
       - target: awdl-helper
@@ -64,6 +68,11 @@ targets:
         CFBundleDisplayName: iGreenLight
         CFBundleShortVersionString: "0.7.1"
         CFBundleVersion: "17"
+        SUEnableInstallerLauncherService: true
+        SUFeedURL: "https://github.com/andreencar/iGreenLight/releases/download/mac-updates/appcast.xml"
+        SUPublicEDKey: "$(SPARKLE_PUBLIC_KEY)"
+        SUScheduledCheckInterval: 86400
+        SUAllowsAutomaticUpdates: false
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
         NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.
@@ -76,6 +85,9 @@ targets:
       path: Resources/iGreenLight.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - "$(PRODUCT_BUNDLE_IDENTIFIER)-spks"
+          - "$(PRODUCT_BUNDLE_IDENTIFIER)-spki"
         com.apple.security.network.client: true
         com.apple.security.network.server: true
         com.apple.security.device.audio-input: true

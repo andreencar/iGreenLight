@@ -8,6 +8,7 @@ struct iGreenLightApp: App {
     @StateObject private var auth = AuthManager()
     @StateObject private var library = LibraryModel()
     #if os(macOS)
+    @StateObject private var updates = MacUpdates.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     #else
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -79,6 +80,8 @@ struct iGreenLightApp: App {
                     .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.check() }
+                    .disabled(!updates.canCheck)
                 Button("Show Log") { Platform.reveal(Log.shared.logFileURL) }
             }
         }

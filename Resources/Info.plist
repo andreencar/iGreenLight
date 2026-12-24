@@ -39,5 +39,15 @@
 	<string>iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>iGreenLight uses the microphone for party/game chat with your Xbox.</string>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/andreencar/iGreenLight/releases/download/mac-updates/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_PUBLIC_KEY)</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>
