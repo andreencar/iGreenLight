@@ -83,7 +83,7 @@ final class GamepadInput: @unchecked Sendable {
         #endif
         var kept = connected.filter { entry in present.contains { $0 === entry.controller } }
         for c in present where !kept.contains(where: { $0.controller === c }) {
-            guard let slot = (0..<4).first(where: { s in !kept.contains { $0.slot == s } }) else { break }
+            guard let slot = (0..<4).first(where: { s in remotes[s] == nil && !kept.contains { $0.slot == s } }) else { break }
             #if os(macOS)
             let home = c.physicalInputProfile.buttons[GCInputButtonHome] ?? c.extendedGamepad?.buttonHome
             var entry = Slot(slot: slot, controller: c, home: home)
@@ -115,6 +115,44 @@ final class GamepadInput: @unchecked Sendable {
         holdLock.lock(); holds = holds.filter { pads.contains($0.key) }; holdLock.unlock()
         players = players.filter { alive.contains($0.key.owner) }
         rumbleRetryAt = rumbleRetryAt.filter { alive.contains($0.key.owner) }
+    }
+
+    // MARK: Phones as controllers (`PadHost`)
+    private var remotes: [Int: RemotePad] = [:]
+    /// Phones that play as controller 1, merged into it like the keyboard: many games listen to no other.
+    private var firsts: [RemotePad] = []
+    private var framesAt: TimeInterval = -.infinity
+
+    /// Plugs a phone in, and returns its slot. Unless it asks to be `first` it gets one of its own, never the first:
+    /// that one is for whoever is at the Mac, whose keyboard and mouse are merged into it. nil: all are taken.
+    func attach(_ pad: RemotePad, first: Bool = false) -> Int? {
+        lock.lock(); defer { lock.unlock() }
+        if first { firsts.append(pad); return 0 }
+        guard let slot = (1..<4).first(where: { s in remotes[s] == nil && !connected.contains { $0.slot == s } }) else { return nil }
+        remotes[slot] = pad
+        return slot
+    }
+
+    func detach(_ pad: RemotePad) {
+        lock.lock(); remotes = remotes.filter { $0.value !== pad }; firsts.removeAll { $0 === pad }; lock.unlock()
+        // A controller that found all four taken can have the place now.
+        DispatchQueue.main.async { self.refreshControllers() }
+    }
+
+    /// A stream is reading the controllers right now.
+    var isFeedingGame: Bool { lock.lock(); defer { lock.unlock() }; return ProcessInfo.processInfo.systemUptime - framesAt < 1 }
+
+    private func remoteFrames() -> [GamepadFrame] {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        framesAt = now
+        let pads = remotes
+        lock.unlock()
+        return pads.sorted { $0.key < $1.key }.map { slot, pad in
+            var f = pad.frame(now: now)
+            f.index = UInt8(slot)
+            return f
+        }
     }
 
     private var slots: [Slot] { lock.lock(); defer { lock.unlock() }; return connected }
@@ -164,7 +202,19 @@ final class GamepadInput: @unchecked Sendable {
     /// Same hold-off at the start of a stream, for the A press that started it.
     func holdUntilReleased() { lock.lock(); waitingForRelease = true; lock.unlock() }
 
+    /// The phones are other players': they carry on while the app's own UI has this one's controller.
     func frames() -> [GamepadFrame] {
+        var pads = localFrames()
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock(); let shared = firsts; lock.unlock()
+        for phone in shared {
+            let f = phone.frame(now: now)
+            if let i = pads.firstIndex(where: { $0.index == 0 }) { pads[i] = pads[i].merged(with: f) } else { pads.insert(f, at: 0) }
+        }
+        return pads + remoteFrames()
+    }
+
+    private func localFrames() -> [GamepadFrame] {
         let frames = liveFrames()
         lock.lock(); defer { lock.unlock() }
         guard _uiOwnsInput || waitingForRelease else { return frames }
@@ -204,6 +254,16 @@ final class GamepadInput: @unchecked Sendable {
     /// handle, and the triggers where the pad has trigger motors), a new report replaces the one playing, and a repeat
     /// count plays it again. A pad with one actuator, and the phone, get the stronger of the two handle values.
     func vibrate(_ v: InputChannel.Vibration) {
+        lock.lock()
+        let own = remotes[v.gamepadIndex]
+        let phones = !rumbleAllowed ? [] : own.map { [$0] } ?? (v.gamepadIndex == 0 ? firsts : [])
+        lock.unlock()
+        for phone in phones {
+            let m = v.motors(hasTriggers: false)
+            phone.onRumble(PadRumble(heavy: m.left, light: m.right, durationMs: UInt16(clamping: v.durationMs),
+                                     delayMs: UInt16(clamping: v.delayMs), repeatCount: UInt8(clamping: v.repeatCount)))
+        }
+        if own != nil { return }
         // With the setting off, a report that stops the motors still goes through: one may be playing.
         let silent = v.leftMotor <= 0 && v.rightMotor <= 0 && v.leftTrigger <= 0 && v.rightTrigger <= 0
         guard AppSettings.shared.vibration || silent else { return }
@@ -317,7 +377,9 @@ final class GamepadInput: @unchecked Sendable {
         lock.lock()
         rumbleAllowed = false
         pendingRumble.removeAll()
+        let phones = Array(remotes.values) + firsts
         lock.unlock()
+        for phone in phones { phone.onRumble(PadRumble()) }
         // On the queue the reports play on, so that one being played right now has stored its engine and player
         // by the time they are collected. The engines too: a player that can't be stopped would leave its motor
         // running after the stream.

@@ -85,6 +85,7 @@ within reach. On iPhone and iPad, use the tabs. The screenshots below show the M
 
 - **Up to four controllers**, with rumble.
 - **On-screen gamepad** on iPhone and iPad whenever no controller is connected, with Taptic Engine feedback.
+- **Your iPhone as another controller for the Mac**: open the app on both, choose “Use as a controller for a Mac” on the phone, and it joins as the second controller, or as the first for games that only listen to that one, with gyro aiming, tilt steering, the game's rumble, and sticks that start wherever your thumbs land. The phone needs no sign-in. ([How to set up co-op](docs/SETUP.md#iphone-as-a-controller-for-the-mac))
 - **Mouse and keyboard, as themselves**, for games that support them, or the **mouse as the right stick** for games that don't.
 - **Keyboard as a gamepad** when a controller isn't to hand.
 - **Controller paired to the console?** The app can be just the screen.

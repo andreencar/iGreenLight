@@ -216,6 +216,9 @@ struct SettingsView: View {
             }
             .fullScreenCover(isPresented: $tryingTouchControls) { TouchGamepadTestView() }
             #endif
+            #if os(macOS)
+            PhonePadSettings()
+            #endif
             XboxChoiceRow(id: "set-kbm", title: "Keyboard and mouse", detail: keyboardMouseDetail,
                           options: KeyboardMouseMode.allCases, label: \.label, selection: $settings.keyboardMouse)
             if settings.keyboardMouse == .mouseAim {

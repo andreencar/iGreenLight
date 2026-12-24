@@ -14,12 +14,15 @@
 		0F5DEE44862FA9A3C22807CB /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEE5EFBE63239FAD05D90FA6 /* Keychain.swift */; };
 		106296D7925ECCCE46D9710B /* Channels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3131402ED84A6C958FAEE8E0 /* Channels.swift */; };
 		110418F6BBC101D3E4D2191D /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03ED4B9FBB640CA9E6159FF9 /* Log.swift */; };
+		12C4D36F5C9787DDFFC7ADC8 /* PadWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55BE1F80B53F95CF29C0F70B /* PadWire.swift */; };
 		15CD441DB4BF5BC17DC99CC2 /* SpatialFillTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F340549B30363A8F487A335 /* SpatialFillTrackerTests.swift */; };
 		1754B3EA542931C0B111D87B /* QualityGovernorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07351F7069AC6FFD5CE121EC /* QualityGovernorTests.swift */; };
 		1766C9B9551EE179C71AA800 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CBFCDB449DAFF13F94505BF /* Settings.swift */; };
 		18A45CF145335BF8EE4D2AAF /* SpatialFillAltAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22F2577C9567A2EFB1D120E /* SpatialFillAltAnalysis.swift */; };
 		19FEA3EEFD6D6B01A6256652 /* GamePassAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D1CD7E376F4DDE80A74E60 /* GamePassAPI.swift */; };
 		1A484595C7AAA8748CD272E0 /* SpatialFillGeneratedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6E636C1A513E55D24417FD /* SpatialFillGeneratedTests.swift */; };
+		1A82BBA671CCAE0969026A23 /* PadHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866CAF4516802205EC54C766 /* PadHost.swift */; };
+		1B0F187C6B07F926F2DDEFE5 /* PhonePadSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E73127A5CF0F173333A536 /* PhonePadSurface.swift */; };
 		1C74FD7D94960D030DE9CD91 /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A3D341B6D782C531DCC00F /* Probe.swift */; };
 		1C8C12ED82AAE9C4E1D39D8D /* LumaKernel.c in Sources */ = {isa = PBXBuildFile; fileRef = 7A47ED90A16331C8F28F3974 /* LumaKernel.c */; settings = {COMPILER_FLAGS = "-O2"; }; };
 		1C9EAF868AEABDB095D4B64B /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A3D341B6D782C531DCC00F /* Probe.swift */; };
@@ -35,15 +38,20 @@
 		2F99236225C6D00F38074801 /* GeneratedBarsRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A58AD2BD36D0904A8ABA37 /* GeneratedBarsRenderer.swift */; };
 		3453D0347CC6C131FFB8941B /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD8E37C5B39C5C433B6BFE40 /* AuthManager.swift */; };
 		3632B02D1FAF8B39744ECAA7 /* ICEHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A59C212D7A4D2E09FCD603 /* ICEHelperTests.swift */; };
+		3642B67ACD7334CEC8AA3E2E /* PadFeel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247F231AB5B7F91273BED748 /* PadFeel.swift */; };
 		3953998477756E6D1581C0A9 /* iGreenLightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EDCEF4D1493B49AEE542F22 /* iGreenLightApp.swift */; };
+		398FD1E8754618A468B56877 /* PadWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55BE1F80B53F95CF29C0F70B /* PadWire.swift */; };
 		3B9A34E48A2DF2006DB3B30C /* GameAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC226658A93EA3362810106A /* GameAudioDevice.swift */; };
+		3CE8F9E6163CB238CCA04C04 /* PadFeel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247F231AB5B7F91273BED748 /* PadFeel.swift */; };
 		3CF687AD5F5F7F984605ECDF /* app.igreenlight.awdl-daemon.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = F7E5DF29230DB9C7B38242B6 /* app.igreenlight.awdl-daemon.plist */; };
 		3DC3CF3162D7F4C6F0AD4130 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = E2996CAAAF994F41AD128778 /* WebRTC */; };
 		3E259ED3335F19FB89C36B48 /* ObjCGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A44A83552E84CA5826B210D /* ObjCGuard.m */; };
 		4083EEF812256B596C8723FC /* InputPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32CEDC8F31445B4712FCFC4 /* InputPacket.swift */; };
 		40E0BBF13A34CA3D5965349F /* GeneratedBarsRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A58AD2BD36D0904A8ABA37 /* GeneratedBarsRenderer.swift */; };
+		453DD09E791C96ACE9370007 /* PadHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866CAF4516802205EC54C766 /* PadHost.swift */; };
 		4879AADD4D889D5A4489795F /* FrameFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A97551C820081A567D5C08 /* FrameFeedback.swift */; };
 		48ADD68C83BBD9B13D3FE75D /* SpatialFillGeneratedSmoothingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8D16F8FF747E3A2F7AA676 /* SpatialFillGeneratedSmoothingTests.swift */; };
+		4A3D94F88809BF355A03DE78 /* PhonePadScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33261B43C7EC01120EC1201C /* PhonePadScreen.swift */; };
 		4AC0D28CE5C7EF89F9E79C8F /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2413377DE72D013CCFE402B /* SignInView.swift */; };
 		4B3AFEDE29FC281DF7851415 /* GamepadInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008870062782A81DC569DA20 /* GamepadInput.swift */; };
 		4C734469C3FD85B7F342896C /* StreamStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EC7221FDCA4ED27A2C5E38F /* StreamStats.swift */; };
@@ -63,6 +71,7 @@
 		66F2F2CDFD80BC4FC22BD291 /* FrameGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3B7A68B76B2A25084E577FE /* FrameGenerator.swift */; };
 		67A6C4FDDCB7BFB10424FE62 /* StreamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D64985A4D6C05D3983A0F75 /* StreamSession.swift */; };
 		67CC7439D403FFDDD2444B47 /* InputPump.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D432E25C690B397228AC81B /* InputPump.swift */; };
+		6C1934804AA215FEA2220CE1 /* PadSenses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 560615508BEE1687D3999E97 /* PadSenses.swift */; };
 		6DDD2D01DB23B2C1D87C76F9 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = 0DA47EE4442A811B6BEFDFAE /* Licenses */; };
 		6EF43463C1FC22BC63B2AA99 /* CloudLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98099FA352BA7DCFA050A59 /* CloudLibraryView.swift */; };
 		6F1D78EFB91C024BC0E67E06 /* MetalVideoRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03DCFF2EFCFB4CC7A7A2AA41 /* MetalVideoRenderer.swift */; };
@@ -96,11 +105,13 @@
 		A54402230D8B56C3103FC038 /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92DF341A07782B66F9972F8 /* SelfTest.swift */; };
 		A61513CBC727D476880EB433 /* StatsExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A549630D36561882E88F300 /* StatsExtractor.swift */; };
 		A616883471D80B6C20269FC4 /* ICE.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4623FD878F55005D8EBBD928 /* ICE.swift */; };
+		A679CCD8A01E608D02FD9609 /* PhonePadScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33261B43C7EC01120EC1201C /* PhonePadScreen.swift */; };
 		A8F12237BDC034EC9086A20B /* XboxTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDF1C388561290CC162C080 /* XboxTheme.swift */; };
 		A9F5BDFF519887ABDF6EAD15 /* SpatialFillTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00889ECF3CC80450ABEB5F75 /* SpatialFillTracker.swift */; };
 		AA9EF744E0BBA1116FF4AA9A /* MouseStickTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C286B96942B31CD2ACCB3A /* MouseStickTests.swift */; };
 		AC0F83E6EAA0EE327D048CED /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2413377DE72D013CCFE402B /* SignInView.swift */; };
 		AC40ED99CF38E91750519B44 /* TransportOptionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60FDDCE5E81DBB80F837CA9 /* TransportOptionsTests.swift */; };
+		AD9889F6F5097504AAE37986 /* PhonePadSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E73127A5CF0F173333A536 /* PhonePadSurface.swift */; };
 		AF917E74631D0FDF5C7081FF /* SpatialFillGeneratedSmoothing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EBC4F31577E0D0E8721E4F /* SpatialFillGeneratedSmoothing.swift */; };
 		B0BBF56C7746997E04AA342D /* ICE.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4623FD878F55005D8EBBD928 /* ICE.swift */; };
 		B1AD812DAB8897E9E93429E6 /* PadNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E105649F06F83C4BC99F62 /* PadNavigator.swift */; };
@@ -108,6 +119,7 @@
 		B5FFDE2B80B7A835F95E6952 /* SpatialFillGeneratedSmoothing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EBC4F31577E0D0E8721E4F /* SpatialFillGeneratedSmoothing.swift */; };
 		B687259BDCFC4567C339C416 /* RenderQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029018A51C2A61308A652F09 /* RenderQualityTests.swift */; };
 		B6D0D07336BD67A6CB7EA635 /* WebRTCClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C1A5AC30532D33BB5E6A29 /* WebRTCClient.swift */; };
+		B81A1CEEDED4CCB2349909A5 /* PhonePadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85FBF0F66BC521A0CE1A9F4D /* PhonePadTests.swift */; };
 		B8FD69AB51B51AE5F45B3766 /* SessionAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 217AD6E1F003FE301269578C /* SessionAPI.swift */; };
 		BBEFA56B9ABEB76051EB71BA /* FrameGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3B7A68B76B2A25084E577FE /* FrameGenerator.swift */; };
 		BCD6F26E537464D04AAF09D1 /* SpatialFillGPUTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A168D906B5420662D9A5E250 /* SpatialFillGPUTests.swift */; };
@@ -127,6 +139,7 @@
 		C6A49DFDBB8F8F9DF9FFF844 /* StreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37550535008536BF1AD0A9F7 /* StreamView.swift */; };
 		C72C8AEAEF11E5F85B99A19B /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03ED4B9FBB640CA9E6159FF9 /* Log.swift */; };
 		C75DCA516911FBA83F3E8CA8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5150C6F54F9B691D7AFBEBA5 /* SettingsView.swift */; };
+		C78B958450B0D073275A7EC7 /* PadLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F0AF279B5392271CC021F3A /* PadLink.swift */; };
 		C8A99B864BFAA63D59AB50C1 /* FrameFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A97551C820081A567D5C08 /* FrameFeedback.swift */; };
 		C9880B2960C0DFD2820378BF /* MouseInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 828C580048A6525282EB368A /* MouseInput.swift */; };
 		CA3114D95747735123061FFA /* VideoCodecs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B85FA7E1ACEE47CCD37D15 /* VideoCodecs.swift */; };
@@ -135,6 +148,7 @@
 		CC8877C363974D99413C957F /* SmartGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23B73A3E90AC3DEBBFED17FD /* SmartGlass.swift */; };
 		CD922BEDC765BB409BF051E4 /* SpatialFillGenerated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43560068C3D29002BD3B86AE /* SpatialFillGenerated.swift */; };
 		D1D02CA2887B0039D9A10F89 /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92DF341A07782B66F9972F8 /* SelfTest.swift */; };
+		D3C89653E5986CE4105272A2 /* PhonePadCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 729E903640830CCDAD74BF1A /* PhonePadCard.swift */; };
 		D52B82A63590FC938C295218 /* MouseStick.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D62FC51E17B72CEAB52ABCE /* MouseStick.swift */; };
 		D753FB455FF7D18F766B8263 /* QualityGovernor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4AACEC194CD4ED2BD3A5C0 /* QualityGovernor.swift */; };
 		D8030691E86A0ED575B1C836 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F52D910F645983FB585FFDA8 /* Assets.xcassets */; };
@@ -147,6 +161,7 @@
 		DC48A7AD70F8D85ABD742904 /* SpatialFillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */; };
 		DD33E35E6B074952C125C6A8 /* InputPump.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D432E25C690B397228AC81B /* InputPump.swift */; };
 		E286DDDDD7B1944044E6C693 /* SpatialFillEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FF3660C6D1DBCD706461271 /* SpatialFillEngineTests.swift */; };
+		E2EB13C43D533AF4317594D1 /* PadSenses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 560615508BEE1687D3999E97 /* PadSenses.swift */; };
 		E36019EFA2A9E99220436077 /* FrameGenerationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 007AEE36931BC52C29D0A8DF /* FrameGenerationTests.swift */; };
 		E497FDDAD45EEE05670E4025 /* StreamStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EC7221FDCA4ED27A2C5E38F /* StreamStats.swift */; };
 		E8405891FCCCE7499BC18A76 /* FrameInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D18FE33219AFBC60745DA90E /* FrameInspector.swift */; };
@@ -158,11 +173,13 @@
 		F17FBF23F63DE96D200531C1 /* AWDLHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 592BEECE0179C97B9477E8E7 /* AWDLHold.swift */; };
 		F2DE5B964F6E7AD126F0C8FE /* MicrosoftAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCE5E8C538E74074C104480D /* MicrosoftAuth.swift */; };
 		F41D68C9AEC67F0037DB553B /* SDPSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C22C32C9DB385B8CA2A0D9E /* SDPSummary.swift */; };
+		F4355E219458FB70712B8CFD /* PhonePadCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 729E903640830CCDAD74BF1A /* PhonePadCard.swift */; };
 		F5B82A0ECBA6AB269B31C517 /* KeyboardInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5571C4F99B8F55257DB18C96 /* KeyboardInput.swift */; };
 		F7C11EFE7102A30159C1DA2E /* SpatialFillTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00889ECF3CC80450ABEB5F75 /* SpatialFillTracker.swift */; };
 		F826CC70685113570D7B7C18 /* KeyboardInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5571C4F99B8F55257DB18C96 /* KeyboardInput.swift */; };
 		F85E095D167F8FB3562F8D74 /* SpatialFillEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */; };
 		F90056A822401701DC9CE828 /* SpatialFillGenerated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43560068C3D29002BD3B86AE /* SpatialFillGenerated.swift */; };
+		FB9DF6E74AD7B3C8825FC976 /* PadLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F0AF279B5392271CC021F3A /* PadLink.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -225,10 +242,12 @@
 		217AD6E1F003FE301269578C /* SessionAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAPI.swift; sourceTree = "<group>"; };
 		219AC80D124501324B2F92C5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		23B73A3E90AC3DEBBFED17FD /* SmartGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartGlass.swift; sourceTree = "<group>"; };
+		247F231AB5B7F91273BED748 /* PadFeel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadFeel.swift; sourceTree = "<group>"; };
 		267A0434C75413B62CBE99A2 /* DiagnosticsRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsRecorder.swift; sourceTree = "<group>"; };
 		28D6F4C09D0355D56F86BE57 /* HTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTP.swift; sourceTree = "<group>"; };
 		2CBFCDB449DAFF13F94505BF /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		3131402ED84A6C958FAEE8E0 /* Channels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Channels.swift; sourceTree = "<group>"; };
+		33261B43C7EC01120EC1201C /* PhonePadScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePadScreen.swift; sourceTree = "<group>"; };
 		36A055D2F02AAF8CF57225C6 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Models; sourceTree = SOURCE_ROOT; };
 		37550535008536BF1AD0A9F7 /* StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamView.swift; sourceTree = "<group>"; };
 		38C286B96942B31CD2ACCB3A /* MouseStickTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouseStickTests.swift; sourceTree = "<group>"; };
@@ -241,6 +260,8 @@
 		49D02364EDE2954CB6EE84D6 /* APITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APITests.swift; sourceTree = "<group>"; };
 		5150C6F54F9B691D7AFBEBA5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		5571C4F99B8F55257DB18C96 /* KeyboardInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardInput.swift; sourceTree = "<group>"; };
+		55BE1F80B53F95CF29C0F70B /* PadWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadWire.swift; sourceTree = "<group>"; };
+		560615508BEE1687D3999E97 /* PadSenses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadSenses.swift; sourceTree = "<group>"; };
 		592BEECE0179C97B9477E8E7 /* AWDLHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AWDLHold.swift; sourceTree = "<group>"; };
 		5B8289D75E1A72175065AA1E /* SDPAndBitstreamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDPAndBitstreamTests.swift; sourceTree = "<group>"; };
 		5C22C32C9DB385B8CA2A0D9E /* SDPSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDPSummary.swift; sourceTree = "<group>"; };
@@ -249,12 +270,16 @@
 		6A44A83552E84CA5826B210D /* ObjCGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCGuard.m; sourceTree = "<group>"; };
 		6B34E4E6A33A48AE8DA24E05 /* SpatialFillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillEngine.swift; sourceTree = "<group>"; };
 		6E4AACEC194CD4ED2BD3A5C0 /* QualityGovernor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualityGovernor.swift; sourceTree = "<group>"; };
+		729E903640830CCDAD74BF1A /* PhonePadCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePadCard.swift; sourceTree = "<group>"; };
 		7910324FC6EC246EA17C8E10 /* awdl-helper */ = {isa = PBXFileReference; includeInIndex = 0; path = "awdl-helper"; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A47ED90A16331C8F28F3974 /* LumaKernel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = LumaKernel.c; sourceTree = "<group>"; };
 		7A549630D36561882E88F300 /* StatsExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsExtractor.swift; sourceTree = "<group>"; };
 		7E890EB5FCE97E5468CD54EF /* SpatialFillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillTests.swift; sourceTree = "<group>"; };
+		80E73127A5CF0F173333A536 /* PhonePadSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePadSurface.swift; sourceTree = "<group>"; };
 		828C580048A6525282EB368A /* MouseInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouseInput.swift; sourceTree = "<group>"; };
 		84436F624A05644D90365CEC /* install-awdl-helper.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "install-awdl-helper.sh"; sourceTree = "<group>"; };
+		85FBF0F66BC521A0CE1A9F4D /* PhonePadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePadTests.swift; sourceTree = "<group>"; };
+		866CAF4516802205EC54C766 /* PadHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadHost.swift; sourceTree = "<group>"; };
 		89DA135D00125A58EBD756F7 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		8D47142685207F4194FAB963 /* Platform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Platform.swift; sourceTree = "<group>"; };
 		8E1D596C038A8EB15A6F4E92 /* iGreenLightTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iGreenLightTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -265,6 +290,7 @@
 		9D64985A4D6C05D3983A0F75 /* StreamSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamSession.swift; sourceTree = "<group>"; };
 		9E94610E55194968A267DEE6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9EDCEF4D1493B49AEE542F22 /* iGreenLightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iGreenLightApp.swift; sourceTree = "<group>"; };
+		9F0AF279B5392271CC021F3A /* PadLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadLink.swift; sourceTree = "<group>"; };
 		A168D906B5420662D9A5E250 /* SpatialFillGPUTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillGPUTests.swift; sourceTree = "<group>"; };
 		A1D34804F9C33694C5364AFE /* SpatialFillHUDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialFillHUDTests.swift; sourceTree = "<group>"; };
 		A32CEDC8F31445B4712FCFC4 /* InputPacket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputPacket.swift; sourceTree = "<group>"; };
@@ -330,6 +356,21 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		01B200C265DFFE3C29C9980D /* PhonePad */ = {
+			isa = PBXGroup;
+			children = (
+				247F231AB5B7F91273BED748 /* PadFeel.swift */,
+				866CAF4516802205EC54C766 /* PadHost.swift */,
+				9F0AF279B5392271CC021F3A /* PadLink.swift */,
+				560615508BEE1687D3999E97 /* PadSenses.swift */,
+				55BE1F80B53F95CF29C0F70B /* PadWire.swift */,
+				729E903640830CCDAD74BF1A /* PhonePadCard.swift */,
+				33261B43C7EC01120EC1201C /* PhonePadScreen.swift */,
+				80E73127A5CF0F173333A536 /* PhonePadSurface.swift */,
+			);
+			path = PhonePad;
+			sourceTree = "<group>";
+		};
 		06E938049201120E49693DC9 /* Scripts */ = {
 			isa = PBXGroup;
 			children = (
@@ -357,6 +398,7 @@
 				FA79ADA487431F4670765730 /* InputPacketTests.swift */,
 				F7F39D45BDB5D8466DF37EFF /* KeyboardMapTests.swift */,
 				38C286B96942B31CD2ACCB3A /* MouseStickTests.swift */,
+				85FBF0F66BC521A0CE1A9F4D /* PhonePadTests.swift */,
 				07351F7069AC6FFD5CE121EC /* QualityGovernorTests.swift */,
 				E627A6E0AB7D11DBAC157081 /* RedactTests.swift */,
 				029018A51C2A61308A652F09 /* RenderQualityTests.swift */,
@@ -571,6 +613,7 @@
 				F05D45D6CEC5B160D1C438F9 /* Auth */,
 				9F3FC108E3CD1CBE744107AC /* Diagnostics */,
 				E000ECA7BF3CA94275FD8589 /* Input */,
+				01B200C265DFFE3C29C9980D /* PhonePad */,
 				64B09BA8106B41308125163F /* Render */,
 				AB6B175C82F2D1206773E18F /* Streaming */,
 				AD7A82C0353000D1D166331D /* UI */,
@@ -766,6 +809,7 @@
 				903285BCDF72FF53E76D33DB /* InputPacketTests.swift in Sources */,
 				B533E40E3C25592397F1DDCF /* KeyboardMapTests.swift in Sources */,
 				AA9EF744E0BBA1116FF4AA9A /* MouseStickTests.swift in Sources */,
+				B81A1CEEDED4CCB2349909A5 /* PhonePadTests.swift in Sources */,
 				1754B3EA542931C0B111D87B /* QualityGovernorTests.swift in Sources */,
 				78D9072893443A9CFB5F6D1C /* RedactTests.swift in Sources */,
 				B687259BDCFC4567C339C416 /* RenderQualityTests.swift in Sources */,
@@ -818,7 +862,15 @@
 				C9880B2960C0DFD2820378BF /* MouseInput.swift in Sources */,
 				8B34A3D123DC44DC9B78AE1D /* MouseStick.swift in Sources */,
 				532715D006C85A6F7B53E0E2 /* ObjCGuard.m in Sources */,
+				3642B67ACD7334CEC8AA3E2E /* PadFeel.swift in Sources */,
+				453DD09E791C96ACE9370007 /* PadHost.swift in Sources */,
+				C78B958450B0D073275A7EC7 /* PadLink.swift in Sources */,
 				B1AD812DAB8897E9E93429E6 /* PadNavigator.swift in Sources */,
+				6C1934804AA215FEA2220CE1 /* PadSenses.swift in Sources */,
+				12C4D36F5C9787DDFFC7ADC8 /* PadWire.swift in Sources */,
+				F4355E219458FB70712B8CFD /* PhonePadCard.swift in Sources */,
+				A679CCD8A01E608D02FD9609 /* PhonePadScreen.swift in Sources */,
+				1B0F187C6B07F926F2DDEFE5 /* PhonePadSurface.swift in Sources */,
 				CA5356F1A91ED591231D8676 /* Platform.swift in Sources */,
 				1C74FD7D94960D030DE9CD91 /* Probe.swift in Sources */,
 				D753FB455FF7D18F766B8263 /* QualityGovernor.swift in Sources */,
@@ -894,7 +946,15 @@
 				C1D7996E5FCF9216471F9156 /* MouseInput.swift in Sources */,
 				D52B82A63590FC938C295218 /* MouseStick.swift in Sources */,
 				3E259ED3335F19FB89C36B48 /* ObjCGuard.m in Sources */,
+				3CE8F9E6163CB238CCA04C04 /* PadFeel.swift in Sources */,
+				1A82BBA671CCAE0969026A23 /* PadHost.swift in Sources */,
+				FB9DF6E74AD7B3C8825FC976 /* PadLink.swift in Sources */,
 				96CACBC987F2E508414BDC5D /* PadNavigator.swift in Sources */,
+				E2EB13C43D533AF4317594D1 /* PadSenses.swift in Sources */,
+				398FD1E8754618A468B56877 /* PadWire.swift in Sources */,
+				D3C89653E5986CE4105272A2 /* PhonePadCard.swift in Sources */,
+				4A3D94F88809BF355A03DE78 /* PhonePadScreen.swift in Sources */,
+				AD9889F6F5097504AAE37986 /* PhonePadSurface.swift in Sources */,
 				EA64C0828D11C616B716EF3F /* Platform.swift in Sources */,
 				1C9EAF868AEABDB095D4B64B /* Probe.swift in Sources */,
 				D83BAD090F0159C9451B3748 /* QualityGovernor.swift in Sources */,

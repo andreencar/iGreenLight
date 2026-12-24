@@ -38,6 +38,23 @@ xcrun devicectl device install app --device <device UDID> build/Build/Products/D
 The app icons are in `Platforms/*/Assets.xcassets`. `scripts/make-mac-icon.swift` and `scripts/make-ios-icon.swift` render them from
 a 1024 px artwork file, which is not in the repository.
 
+### iPhone as a controller for the Mac
+
+1. Open iGreenLight on the Mac, and on an iPhone or iPad on the same network. The phone doesn't have to be signed in.
+2. On the phone, choose "Use as a controller for a Mac" and pick the Mac.
+3. The first time, both show the same four digits: click Allow on the Mac. Settings → Input lists the phones that were let
+   in, and can turn the feature off.
+
+The sliders button on the phone has the gyro, stick, trigger and haptics options, and "Play as":
+
+* **Controller 1**: shared with the controller or keyboard on the Mac. Games for one player listen to no other.
+* **Another player**: a controller of its own, for local co-op. Most games also want it to have **its own Xbox profile**:
+  press the Xbox button on the phone, then Profile & system → Add or switch, and pick another profile or a guest. While both
+  controllers have the same profile, both move player one.
+
+The phone and the Mac talk over encrypted UDP on the local network (`Sources/PhonePad`), found with Bonjour. It doesn't use
+peer-to-peer Wi-Fi, which would disturb the stream.
+
 ### Controller navigation
 
 Both apps use the same console-style interface (`Sources/UI/XboxTheme.swift`) and can be driven entirely with a controller

@@ -163,6 +163,9 @@ struct StreamView: View {
             }
             if menuOpen { streamMenu }
             if let d = session.dialog { dialogCard(d) }
+            #if os(macOS)
+            PhonePadCard()
+            #endif
         }
         .preferredColorScheme(.dark)
     }

@@ -37,8 +37,12 @@
 	<string>public.app-category.games</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_igreenlight-pad._udp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>iGreenLight connects directly to your Xbox on the local network for Remote Play.</string>
+	<string>iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>iGreenLight uses the microphone for party/game chat with your Xbox.</string>
 	<key>UIApplicationSceneManifest</key>

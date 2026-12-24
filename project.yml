@@ -66,7 +66,9 @@ targets:
         CFBundleVersion: "17"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
-        NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.
+        NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.
+        NSBonjourServices:
+          - _igreenlight-pad._udp
         GCSupportsControllerUserInteraction: true
         GCSupportedGameControllers:
           - ProfileName: ExtendedGamepad
@@ -140,7 +142,9 @@ targets:
         CFBundleVersion: "17"
         LSApplicationCategoryType: public.app-category.games
         NSMicrophoneUsageDescription: iGreenLight uses the microphone for party/game chat with your Xbox.
-        NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play.
+        NSLocalNetworkUsageDescription: iGreenLight connects directly to your Xbox on the local network for Remote Play, and lets an iPhone be a controller for your Mac.
+        NSBonjourServices:
+          - _igreenlight-pad._udp
         GCSupportsControllerUserInteraction: true
         GCSupportedGameControllers:
           - ProfileName: ExtendedGamepad

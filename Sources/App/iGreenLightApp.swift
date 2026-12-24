@@ -45,6 +45,9 @@ struct iGreenLightApp: App {
         if auth.state == .checking { auth.bootstrap() }
         #endif
         _ = GamepadInput.shared
+        #if os(macOS)
+        PadHost.shared.setEnabled(AppSettings.shared.phonePads)
+        #endif
     }
 
     #if os(iOS)

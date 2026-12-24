@@ -22,6 +22,9 @@ struct SignInView: View {
                             .multilineTextAlignment(.center)
                     }
                     signIn
+                    #if os(iOS)
+                    PhonePadEntry()
+                    #endif
                 }
                 .padding(28)
                 .frame(maxWidth: 470)

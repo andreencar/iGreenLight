@@ -71,6 +71,20 @@ enum KeyboardMouseMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// What turning the phone does while it is a controller.
+enum PadGyroMode: String, CaseIterable, Identifiable {
+    case off, aiming, always, steering
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .aiming: "Aims while LT is held"
+        case .always: "Always aims"
+        case .steering: "Steers (left stick)"
+        }
+    }
+}
+
 // MARK: Experimental (Diagnostics) settings
 
 enum VideoCodecPreference: String, CaseIterable, Identifiable, Codable {
@@ -135,7 +149,27 @@ final class AppSettings: ObservableObject {
     /// Show the on-screen gamepad while no controller is connected.
     @AppStorage("touchControls") var touchControls = true
     @AppStorage("touchHaptics") var touchHaptics = true
+    // The phone as a controller for the Mac (`PhonePadScreen`).
+    /// Play as controller 1 instead of one of its own.
+    @AppStorage("padFirst") var padFirst = false
+    @AppStorage("padGyro") var padGyro: PadGyroMode = .aiming
+    /// 1...10; see `GyroAim`.
+    @AppStorage("padGyroSensitivity") var padGyroSensitivity = 3
+    @AppStorage("padGyroInvert") var padGyroInvert = false
+    /// Percent of the stick's travel games ignore, which small movements are lifted past.
+    @AppStorage("padDeadZone") var padDeadZone = 12
+    @AppStorage("padAnalogTriggers") var padAnalogTriggers = false
+    @AppStorage("padDoubleTapClick") var padDoubleTapClick = true
+    /// Percent.
+    @AppStorage("padRumble") var padRumble = 100
+    @AppStorage("padClicks") var padClicks = true
+    /// Percent: how strongly the sticks are felt under the thumb (`StickTexture`).
+    @AppStorage("padStickFeel") var padStickFeel = 100
     #else
+    /// Let iPhones on the network ask to be a controller (`PadHost`).
+    @AppStorage(phonePadsKey) var phonePads = true
+    /// Not "phonePads": `PadHost` keeps the phones it let in under that.
+    static let phonePadsKey = "letPhonesBeControllers"
     @AppStorage("quality") var quality: StreamQuality = .p1440
     /// Keep AWDL off while a stream runs (`AWDLHold`). Does nothing until the helper is installed.
     @AppStorage("awdlOffWhileStreaming") var awdlOffWhileStreaming = true

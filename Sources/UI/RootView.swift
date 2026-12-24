@@ -34,6 +34,9 @@ struct RootView: View {
             default: SignInView()
             }
         }
+        #if os(macOS)
+        .overlay { PhonePadCard() }
+        #endif
         .tint(Xbox.accent)
         .padKeyboard()
         // Signed out (or the sign-in expired): end that account's streams and drop its consoles and games.
@@ -174,7 +177,11 @@ struct RootView: View {
     @ViewBuilder private func page(_ item: HomeTab) -> some View {
         VStack(spacing: 0) {
             switch item {
-            case .consoles: ConsoleListView()
+            case .consoles:
+                ConsoleListView()
+                #if os(iOS)
+                PhonePadEntry().padding(.vertical, 8)
+                #endif
             case .cloud: CloudLibraryView()
             case .settings: SettingsView()
             }
